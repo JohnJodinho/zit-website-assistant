@@ -20,6 +20,7 @@ from app.chat.providers import ProviderError, ProviderUpdate, Usage
 from app.chat.quota import QuotaManager
 from app.chat.retrieval import ChatPlan, prepare_chat_plan
 from app.chat.runtime import get_providers
+from app.chat.turn_record import TurnRecord
 from app.config import Settings
 from app.content.snapshot import ContentSnapshot
 from app.db.models import LLMCall, SessionRecord
@@ -43,6 +44,9 @@ async def stream_chat(
         async for _ in _wait_with_pings(request, plan_task):
             yield "ping", {}
         plan = plan_task.result()
+        turn_record = getattr(getattr(request, "state", None), "turn_record", None)
+        if isinstance(turn_record, TurnRecord):
+            turn_record.record_plan(plan, snapshot is not None)
     except ClientDisconnected:
         await _update_session(session, session_record)
         return
@@ -326,6 +330,32 @@ async def _record_failures(
     trace_id: UUID,
     failures: list[AttemptFailure],
 ) -> None:
+    turn_record = getattr(getattr(request, "state", None), "turn_record", None)
+    if isinstance(turn_record, TurnRecord) and failures:
+        last_failure = failures[-1]
+        turn_record.record_generation(
+            last_failure.provider,
+            last_failure.model_id,
+            None,
+            None,
+            sum(failure.duration_ms for failure in failures),
+            "failed",
+            last_failure.error_class,
+        )
+        turn_record.record(
+            "generation_attempts",
+            {
+                "attempts": [
+                    {
+                        "provider": failure.provider,
+                        "model": failure.model_id,
+                        "status": "failed",
+                        "error_class": failure.error_class,
+                    }
+                    for failure in failures
+                ]
+            },
+        )
     records = [
         _llm_call(
             trace_id,
@@ -357,13 +387,25 @@ async def _record_generation(
     error_class: str | None = None,
 ) -> None:
     usage = generation.usage
+    duration_ms = int((monotonic() - generation.started_clock) * 1000)
+    turn_record = getattr(getattr(request, "state", None), "turn_record", None)
+    if isinstance(turn_record, TurnRecord):
+        turn_record.record_generation(
+            generation.provider,
+            generation.model_id,
+            usage.tokens_in if usage else None,
+            usage.tokens_out if usage else None,
+            duration_ms,
+            status,
+            error_class,
+        )
     record = _llm_call(
         trace_id,
         generation.provider,
         generation.model_id,
         generation.tier,
         generation.started_at,
-        int((monotonic() - generation.started_clock) * 1000),
+        duration_ms,
         status,
         error_class,
         None,

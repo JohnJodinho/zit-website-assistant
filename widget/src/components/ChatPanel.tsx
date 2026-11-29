@@ -45,7 +45,7 @@ type Props = {
   onDraftChange(value: string): void;
   onSubmit(): void;
   onStop(): void;
-  onFeedback(id: string, rating: -1 | 1): void;
+  onFeedback(id: string, rating: -1 | 1, comment: string): Promise<boolean>;
   onCopy(id: string): void;
   onRetry(id: string): void;
   onTurnstileToken(token: string): void;
@@ -132,7 +132,7 @@ type ActiveProps = {
   mode: LayoutMode;
   onCopy(id: string): void;
   onDraftChange(value: string): void;
-  onFeedback(id: string, rating: -1 | 1): void;
+  onFeedback(id: string, rating: -1 | 1, comment: string): Promise<boolean>;
   onJump(): void;
   onListScroll(): void;
   onPrivacyDismiss(): void;

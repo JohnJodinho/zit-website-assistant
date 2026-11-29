@@ -8,7 +8,7 @@ type Props = {
   message: ChatMessage;
   copiedMessageId: string | null;
   contactUrl: string;
-  onFeedback(id: string, rating: -1 | 1): void;
+  onFeedback(id: string, rating: -1 | 1, comment: string): Promise<boolean>;
   onCopy(id: string): void;
   onRetry(): void;
 };
@@ -125,7 +125,7 @@ function MessageActions({
   copiedMessageId: string | null;
   message: ChatMessage;
   onCopy(id: string): void;
-  onFeedback(id: string, rating: -1 | 1): void;
+  onFeedback(id: string, rating: -1 | 1, comment: string): Promise<boolean>;
 }) {
   if (!assistant || message.status !== "complete") return null;
   return (
@@ -150,13 +150,10 @@ function MessageActions({
         {message.traceId && (
           <FeedbackButtons
             rating={message.rating}
-            onRate={(rating) => onFeedback(message.id, rating)}
+            onRate={(rating, comment) => onFeedback(message.id, rating, comment)}
           />
         )}
       </div>
-      {message.rating !== null && (
-        <p className="feedback-thanks" aria-live="polite">Thanks for the feedback.</p>
-      )}
     </>
   );
 }

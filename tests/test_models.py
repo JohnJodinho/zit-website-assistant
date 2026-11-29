@@ -25,6 +25,7 @@ def test_orm_metadata_covers_the_foundation_schema() -> None:
         "assistant.spans",
         "assistant.suppressions",
         "assistant.traces",
+        "assistant.turn_records",
     }
 
     assert set(Base.metadata.tables) == expected_tables

@@ -1,4 +1,10 @@
+from collections.abc import Callable
+from importlib import import_module
+from io import StringIO
+
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from app.db.session import build_async_url, build_connect_args
 from sqlalchemy.engine import make_url
 
@@ -59,3 +65,28 @@ def test_sslmode_query_is_removed_for_asyncpg() -> None:
 
     assert url.drivername == "postgresql+asyncpg"
     assert "sslmode" not in url.query
+
+
+def test_turn_record_migration_has_offline_upgrade_and_downgrade_sql() -> None:
+    migration = import_module("app.db.migrations.versions.0004_chat_turn_records")
+
+    def render(operation: Callable[[], None]) -> str:
+        output = StringIO()
+        context = MigrationContext.configure(
+            dialect_name="postgresql",
+            opts={"as_sql": True, "output_buffer": output},
+        )
+        with Operations.context(context):
+            operation()
+        return output.getvalue().upper()
+
+    upgrade_sql = render(migration.upgrade)
+    downgrade_sql = render(migration.downgrade)
+
+    assert "CREATE TABLE ASSISTANT.TURN_RECORDS" in upgrade_sql
+    assert "COMPLETION_STATUS" in upgrade_sql
+    assert "FEEDBACK_COMMENT" in upgrade_sql
+    assert "CREATE INDEX TURN_RECORDS_CREATED_AT_IDX" in upgrade_sql
+    assert "DROP TABLE ASSISTANT.TURN_RECORDS" in downgrade_sql
+    assert "DROP INDEX ASSISTANT.TURN_RECORDS_SESSION_CREATED_IDX" in downgrade_sql
+    assert "DROP TABLE ASSISTANT.TRACES" not in downgrade_sql

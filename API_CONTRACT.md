@@ -88,7 +88,8 @@ client should stop reading the event stream after `done` or a transport error.
 
 ### `POST /feedback`
 
-Stores a rating for a trace belonging to the supplied session.
+Stores a rating and an optional short comment for a trace belonging to the
+supplied session.
 
 Request:
 
@@ -96,17 +97,22 @@ Request:
 {
   "trace_id": "<meta.request_id>",
   "session_token": "<opaque-token>",
-  "rating": 1
+  "rating": 1,
+  "comment": "The answer helped me choose a programme."
 }
 ```
 
 `rating` must be `-1`, `0`, or `1`.
+`comment` is optional and may contain up to 500 characters.
 
 Response `200`:
 
 ```json
 {"status":"recorded","trace_id":"<uuid>"}
 ```
+
+Original and prepared message text are retained for 30 days, then erased;
+the remaining operational turn record is retained.
 
 ### `POST /client-events`
 

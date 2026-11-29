@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 from app.chat.cache import AnswerCache
-from app.chat.generation import MAX_OUTPUT_TOKENS
+from app.chat.generation import MAX_OUTPUT_TOKENS, AttemptFailure
 from app.chat.providers import ProviderUpdate, Usage
 from app.chat.quota import QuotaManager
 from app.chat.retrieval import ChatPlan
@@ -19,6 +20,7 @@ from app.chat.streaming import (
     _provider_events,
     stream_chat,
 )
+from app.chat.turn_record import TurnRecord
 from app.config import Settings
 from app.db.models import LLMCall
 
@@ -214,3 +216,100 @@ async def test_output_limit_is_reported_as_incomplete_and_saved_to_trace(
     assert records[0].tokens_out == MAX_OUTPUT_TOKENS
     assert records[0].max_output_tokens == MAX_OUTPUT_TOKENS
     assert records[0].finish_reason == "length"
+
+
+@pytest.mark.parametrize(
+    ("path", "plan_answer", "failures", "expected_answer", "expected_provider"),
+    [
+        ("fallback", "Please contact ZIT Admissions.", [], "Please contact ZIT Admissions.", None),
+        (
+            "retrieval",
+            None,
+            [
+                AttemptFailure(
+                    model_id="failed-model",
+                    provider="groq",
+                    tier=1,
+                    error_class="ProviderError",
+                    status_code=503,
+                    started_at=datetime.now(UTC),
+                    duration_ms=12,
+                    reserved_tokens=700,
+                    estimated_input_tokens=100,
+                    max_output_tokens=600,
+                    finish_reason=None,
+                )
+            ],
+            "Please contact ZIT Admissions for help with this question.",
+            "groq",
+        ),
+    ],
+)
+async def test_fallback_and_model_failure_answers_are_recorded(
+    path: str,
+    plan_answer: str | None,
+    failures: list[AttemptFailure],
+    expected_answer: str,
+    expected_provider: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = TurnRecord(UUID(int=20), UUID(int=21), "question")
+    plan = ChatPlan(
+        path=path,
+        intent=("admissions",),
+        answer=plan_answer,
+        prompt="grounded prompt" if plan_answer is None else None,
+        links=(),
+        hits=(),
+        degraded=plan_answer is not None,
+        confidence={},
+    )
+
+    async def prepare_plan(*_: object) -> ChatPlan:
+        return plan
+
+    async def fail_generation(*_: object) -> tuple[None, list[AttemptFailure]]:
+        return None, failures
+
+    async def persist_calls(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr("app.chat.streaming.prepare_chat_plan", prepare_plan)
+    monkeypatch.setattr("app.chat.streaming.get_providers", lambda _: {})
+    monkeypatch.setattr("app.chat.streaming.begin_generation", fail_generation)
+    monkeypatch.setattr("app.chat.streaming._persist_llm_calls", persist_calls)
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                settings=Settings(_env_file=None),
+                active_snapshot=None,
+                answer_cache=AnswerCache(),
+                quota_manager=QuotaManager(),
+                session_factory=None,
+            )
+        ),
+        state=SimpleNamespace(turn_record=record),
+        is_disconnected=lambda: asyncio.sleep(0, result=False),
+    )
+    events = [
+        event
+        async for event in stream_chat(
+            request,
+            SimpleNamespace(commit=lambda: asyncio.sleep(0)),
+            SimpleNamespace(turn_count=0, last_seen_at=None),
+            "question",
+            record.trace_id,
+        )
+    ]
+    for event, payload in events:
+        record.observe_event(event, payload)
+
+    assert record.completion_status == "degraded"
+    assert record.answer_text == expected_answer
+    assert record.provider == expected_provider
+    assert record.model == ("failed-model" if expected_provider else None)
+    if failures:
+        assert record.stages["generation"]["error_class"] == "ProviderError"
+        assert record.stages["generation"]["latency_ms"] == 12
+        assert record.stages["generation_attempts"]["attempts"][0]["status"] == "failed"

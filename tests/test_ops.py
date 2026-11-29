@@ -11,25 +11,31 @@ from app.ops import next_retention_run, run_nightly_retention, run_retention
 
 class FakeSession:
     def __init__(self) -> None:
-        self.statement = None
+        self.statements: list[object] = []
         self.committed = False
+        self.rowcounts = iter((2, 3))
 
     async def execute(self, statement: object) -> SimpleNamespace:
-        self.statement = statement
-        return SimpleNamespace(rowcount=3)
+        self.statements.append(statement)
+        return SimpleNamespace(rowcount=next(self.rowcounts))
 
     async def commit(self) -> None:
         self.committed = True
 
 
-def test_retention_deletes_only_expired_sessions_and_commits() -> None:
+def test_retention_expires_turn_messages_and_deletes_old_sessions() -> None:
     session = FakeSession()
 
-    deleted = asyncio.run(run_retention(session, retention_days=30))
+    deleted_sessions, expired_messages = asyncio.run(run_retention(session, retention_days=30))
 
-    assert deleted == 3
+    assert deleted_sessions == 3
+    assert expired_messages == 2
     assert session.committed is True
-    assert SessionRecord.__tablename__ in str(session.statement)
+    assert "UPDATE" in str(session.statements[0])
+    assert "turn_records" in str(session.statements[0])
+    assert "raw_message" in str(session.statements[0])
+    assert "rewritten_message" in str(session.statements[0])
+    assert SessionRecord.__tablename__ in str(session.statements[1])
 
 
 @pytest.mark.parametrize(

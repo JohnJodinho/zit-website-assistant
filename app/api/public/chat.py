@@ -9,15 +9,17 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chat.limits import SlidingWindowLimiter
 from app.chat.pii import mask_pii
 from app.chat.session_store import create_session_record, find_session, rate_limit_key
 from app.chat.streaming import stream_chat
+from app.chat.turn_record import TurnRecord, persist_turn_record
 from app.chat.turnstile import TurnstileUnavailable, verify_turnstile
 from app.db.models import Span, Trace
+from app.db.models import TurnRecord as TurnRecordRow
 from app.db.session import get_db_session
 from app.obs.logging import get_logger
 
@@ -37,6 +39,13 @@ class FeedbackRequest(BaseModel):
     trace_id: UUID
     session_token: str = Field(min_length=40, max_length=48)
     rating: int = Field(ge=-1, le=1)
+    comment: str | None = Field(default=None, max_length=500)
+
+    @field_validator("comment")
+    @classmethod
+    def normalize_comment(cls, value: str | None) -> str | None:
+        normalized = value.strip() if value is not None else ""
+        return normalized or None
 
 
 class ClientEventRequest(BaseModel):
@@ -147,8 +156,16 @@ async def chat_stream(
     if session_record.id in active_sessions:
         raise HTTPException(status_code=409, detail="session_request_in_progress")
     active_sessions.add(session_record.id)
-    masked, _found = mask_pii(body.message)
+    masked, pii_found = mask_pii(body.message)
     trace_id = getattr(request.state, "trace_id", uuid4())
+    turn_record = TurnRecord(
+        trace_id=trace_id,
+        session_id=session_record.id,
+        raw_message=body.message,
+    )
+    turn_record.rewritten_message = masked
+    turn_record.record("input_preparation", {"pii_masked": pii_found})
+    request.state.turn_record = turn_record
 
     async def stream() -> AsyncIterator[bytes]:
         try:
@@ -159,8 +176,14 @@ async def chat_stream(
                 masked,
                 trace_id,
             ):
+                turn_record.observe_event(event, payload)
                 yield _sse(event, payload)
         finally:
+            await persist_turn_record(
+                getattr(request.app.state, "session_factory", None),
+                turn_record,
+                settings,
+            )
             active_sessions.discard(session_record.id)
 
     return StreamingResponse(
@@ -212,7 +235,20 @@ async def feedback(
     trace = await _find_trace(session, request, body.trace_id)
     if trace is None or trace.session_id != session_record.id:
         raise HTTPException(status_code=404, detail="trace_not_found")
+    turn = await session.get(TurnRecordRow, body.trace_id)
+    if turn is None or turn.session_id != session_record.id:
+        raise HTTPException(status_code=404, detail="trace_not_found")
     trace.feedback = str(body.rating)
+    turn.feedback_rating = body.rating
+    turn.feedback_comment = body.comment
+    turn.stages = {
+        **turn.stages,
+        "feedback": {
+            "status": "complete",
+            "rating": body.rating,
+            "comment_received": body.comment is not None,
+        },
+    }
     await session.commit()
     return {"status": "recorded", "trace_id": str(body.trace_id)}
 

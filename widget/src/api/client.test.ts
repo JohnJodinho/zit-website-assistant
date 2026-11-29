@@ -23,6 +23,23 @@ describe("createApiClient", () => {
     await expect(api.getConfig()).rejects.toThrow("invalid config response");
   });
 
+  it("sends an optional feedback comment with its rating", async () => {
+    const fetcher: typeof fetch = async (_input, init) => {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        trace_id: "trace-reference",
+        session_token: sessionToken,
+        rating: -1,
+        comment: "Not clear enough.",
+      });
+      return Response.json({ status: "recorded", trace_id: "trace-reference" });
+    };
+    const api = createApiClient("https://api.example.invalid", fetcher);
+
+    await expect(
+      api.sendFeedback("trace-reference", sessionToken, -1, "Not clear enough."),
+    ).resolves.toBeUndefined();
+  });
+
   it.each([
     [409, "session_request_in_progress"],
     [413, "message_too_long"],

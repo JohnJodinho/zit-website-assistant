@@ -233,16 +233,33 @@ def make_trace_record(
     duration_ms: int,
     status_code: int,
     route: str,
+    *,
+    route_category: str | None = None,
+    error_code: str | None = None,
 ) -> JsonRecord:
     return {
         "trace_id": trace_id,
-        "kind": "admin" if route.startswith("/admin") else "client",
+        "kind": route_category or route_category_for_path(route),
         "started_at": started_at,
         "duration_ms": duration_ms,
         "status": "ok" if status_code < 400 else "error",
-        "error_code": None if status_code < 400 else f"http_{status_code}",
+        "error_code": None if status_code < 400 else error_code or f"http_{status_code}",
         "route": route,
     }
+
+
+def route_category_for_path(path: str) -> str:
+    if path.startswith("/admin/") or path == "/admin":
+        return "admin"
+    return {
+        "/api/v1/chat/stream": "chat",
+        "/api/v1/sessions": "session",
+        "/api/v1/config": "config",
+        "/api/v1/feedback": "feedback",
+        "/api/v1/client-events": "client_event",
+        "/api/v1/health": "health",
+        "/api/v1/ready": "health",
+    }.get(path, "other")
 
 
 def make_span_record(
@@ -252,7 +269,17 @@ def make_span_record(
     duration_ms: int,
     status_code: int,
     route: str,
+    *,
+    route_category: str | None = None,
+    method: str | None = None,
 ) -> JsonRecord:
+    attrs: dict[str, object] = {
+        "route": route,
+        "route_category": route_category or route_category_for_path(route),
+        "http.status_code": status_code,
+    }
+    if method is not None:
+        attrs["http.method"] = method
     return {
         "trace_id": trace_id,
         "span_id": span_id,
@@ -261,18 +288,18 @@ def make_span_record(
         "started_at": started_at,
         "duration_ms": duration_ms,
         "status": "ok" if status_code < 400 else "error",
-        "attrs": {"route": route, "http.status_code": status_code},
+        "attrs": attrs,
         "error": None if status_code < 500 else "unhandled_error",
     }
 
 
-def make_error_record(trace_id: UUID, route: str) -> JsonRecord:
+def make_error_record(trace_id: UUID, route: str, error_code: str | None = None) -> JsonRecord:
     return {
         "trace_id": trace_id,
         "level": "ERROR",
         "component": "api",
-        "code": "http_500",
+        "code": error_code or "http_500",
         "message": "Request failed",
         "exc": None,
-        "ctx": {"route": route},
+        "ctx": {"route": route, "route_category": route_category_for_path(route)},
     }

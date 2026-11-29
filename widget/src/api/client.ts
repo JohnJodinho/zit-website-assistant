@@ -10,7 +10,12 @@ export type ApiClient = {
   getConfig(): Promise<ApiConfig>;
   createSession(turnstileToken?: string): Promise<string>;
   streamChat(message: string, sessionToken: string, signal: AbortSignal): Promise<Response>;
-  sendFeedback(traceId: string, sessionToken: string, rating: -1 | 0 | 1): Promise<void>;
+  sendFeedback(
+    traceId: string,
+    sessionToken: string,
+    rating: -1 | 0 | 1,
+    comment?: string,
+  ): Promise<void>;
   sendClientEvent(
     traceId: string,
     sessionToken: string,
@@ -71,7 +76,7 @@ export function createApiClient(apiOrigin: string, fetcher: typeof fetch = fetch
         signal,
       });
     },
-    async sendFeedback(traceId, sessionToken, rating) {
+    async sendFeedback(traceId, sessionToken, rating, comment) {
       await request("api/v1/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -79,6 +84,7 @@ export function createApiClient(apiOrigin: string, fetcher: typeof fetch = fetch
           trace_id: traceId,
           session_token: sessionToken,
           rating,
+          comment,
         }),
       });
     },

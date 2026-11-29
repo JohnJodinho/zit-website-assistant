@@ -319,20 +319,28 @@ export default function App() {
     setAnnouncement(`Assistant response: ${progress.answer}`);
   }
 
-  async function submitFeedback(messageId: string, rating: -1 | 1): Promise<void> {
+  async function submitFeedback(
+    messageId: string,
+    rating: -1 | 1,
+    comment: string,
+  ): Promise<boolean> {
     const message = messages.find((item) => item.id === messageId);
     const currentApi = apiRef.current;
     const token = sessionManager.currentToken;
-    if (!message?.traceId || !currentApi || !token || !shouldSubmitRating(message.rating, rating)) return;
+    if (!message?.traceId || !currentApi || !token) return false;
+    const normalizedComment = comment.trim();
+    if (!shouldSubmitRating(message.rating, rating) && !normalizedComment) return true;
     try {
-      await currentApi.sendFeedback(message.traceId, token, rating);
+      await currentApi.sendFeedback(message.traceId, token, rating, normalizedComment);
       setMessages((items) =>
         items.map((item) => (item.id === messageId ? { ...item, rating } : item)),
       );
       await currentApi.sendClientEvent(message.traceId, token, "feedback_submitted");
       setStatusMessage("");
+      return true;
     } catch {
       setStatusMessage("Feedback could not be recorded. Please try again later.");
+      return false;
     }
   }
 
@@ -412,7 +420,7 @@ export default function App() {
           onClose={closePanel}
           onCopy={(id) => void copyAnswer(id)}
           onDraftChange={setDraft}
-          onFeedback={(id, rating) => void submitFeedback(id, rating)}
+          onFeedback={(id, rating, comment) => submitFeedback(id, rating, comment)}
           onJump={() => {
             setFollowLatest(true);
             setShowJump(false);

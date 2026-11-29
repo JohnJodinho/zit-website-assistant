@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_scope
-from app.db.models import ApiKey, AuditLog, LLMCall, Span, Trace
+from app.db.models import ApiKey, AuditLog, LLMCall, Span, Trace, TurnRecord
 from app.db.session import get_db_session
 from app.security.keys import (
     ALL_ADMIN_SCOPES,
@@ -148,6 +148,7 @@ async def get_trace(
             select(LLMCall).where(LLMCall.trace_id == trace_id).order_by(LLMCall.id.asc())
         )
     ).all()
+    turn = await session.get(TurnRecord, trace_id)
     return {
         "trace": {
             "trace_id": trace.trace_id,
@@ -158,6 +159,33 @@ async def get_trace(
             "error_code": trace.error_code,
             "route": trace.route,
         },
+        "turn": (
+            None
+            if turn is None
+            else {
+                "session_id": turn.session_id,
+                "created_at": turn.created_at,
+                "raw_message": turn.raw_message,
+                "rewritten_message": turn.rewritten_message,
+                "answer_text": turn.answer_text,
+                "completion_status": turn.completion_status,
+                "path": turn.path,
+                "detected_intents": turn.detected_intents,
+                "intent_scores": turn.intent_scores,
+                "search_degraded": turn.search_degraded,
+                "gate_scores": turn.gate_scores,
+                "retrieved": turn.retrieved,
+                "approved_links": turn.approved_links,
+                "provider": turn.provider,
+                "model": turn.model,
+                "tokens_in": turn.tokens_in,
+                "tokens_out": turn.tokens_out,
+                "latency_ms": turn.latency_ms,
+                "feedback_rating": turn.feedback_rating,
+                "feedback_comment": turn.feedback_comment,
+                "stages": turn.stages,
+            }
+        ),
         "spans": [
             {
                 "span_id": span.span_id,

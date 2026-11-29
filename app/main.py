@@ -26,7 +26,7 @@ from app.api.errors import (
     handle_unexpected_error,
     handle_validation_error,
 )
-from app.api.middleware import request_context_middleware
+from app.api.middleware import RequestTraceMiddleware
 from app.api.public.chat import router as chat_router
 from app.api.public.health import router as health_router
 from app.chat.cache import AnswerCache
@@ -167,7 +167,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.query_embedding_cache = {}
     application.state.active_snapshot = None
     application.state.snapshot_error = None
-    application.middleware("http")(request_context_middleware(app_settings))
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(app_settings.allowed_widget_origins),
@@ -176,6 +175,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
         expose_headers=["X-Request-ID"],
     )
+    application.add_middleware(RequestTraceMiddleware, settings=app_settings)
     application.add_exception_handler(StarletteHTTPException, handle_http_error)
     application.add_exception_handler(RequestValidationError, handle_validation_error)
     application.add_exception_handler(Exception, handle_unexpected_error)

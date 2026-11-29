@@ -7,7 +7,7 @@ from uuid import UUID
 from app.api.admin.ops_routes import SettingPatch, patch_setting
 from app.api.admin.routes import get_trace
 from app.config import Settings
-from app.db.models import AuditLog, Setting
+from app.db.models import AuditLog, Setting, Trace
 from app.main import create_app
 from app.security.keys import AdminPrincipal, AdminScope
 from fastapi.testclient import TestClient
@@ -117,8 +117,8 @@ def test_trace_lookup_includes_linked_llm_finish_metadata() -> None:
         def __init__(self) -> None:
             self.results = [[], [call]]
 
-        async def get(self, *_: object) -> SimpleNamespace:
-            return trace
+        async def get(self, model: object, *_: object) -> SimpleNamespace | None:
+            return trace if model is Trace else None
 
         async def scalars(self, *_: object) -> SimpleNamespace:
             return SimpleNamespace(all=lambda: self.results.pop(0))
@@ -131,6 +131,7 @@ def test_trace_lookup_includes_linked_llm_finish_metadata() -> None:
 
     result = asyncio.run(get_trace(trace_id, TraceSession(), principal))
 
+    assert result["turn"] is None
     assert result["llm_calls"] == [
         {
             "id": 1,

@@ -9,6 +9,7 @@ from sqlalchemy import (
     ARRAY,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -104,6 +105,56 @@ class Trace(Base):
     flags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     feedback: Mapped[str | None] = mapped_column(Text)
     review: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class TurnRecord(Base):
+    __tablename__ = "turn_records"
+    __table_args__ = (
+        CheckConstraint(
+            "completion_status IN ('complete', 'truncated', 'degraded', 'interrupted')",
+            name="turn_records_completion_status_check",
+        ),
+        CheckConstraint(
+            "feedback_rating IS NULL OR feedback_rating IN (-1, 0, 1)",
+            name="turn_records_feedback_rating_check",
+        ),
+        Index("turn_records_session_created_idx", "session_id", "created_at"),
+        Index("turn_records_created_at_idx", "created_at"),
+        {"schema": "assistant"},
+    )
+
+    trace_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    session_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    raw_message: Mapped[str | None] = mapped_column(Text)
+    rewritten_message: Mapped[str | None] = mapped_column(Text)
+    answer_text: Mapped[str | None] = mapped_column(Text)
+    completion_status: Mapped[str] = mapped_column(Text, nullable=False)
+    path: Mapped[str | None] = mapped_column(Text)
+    detected_intents: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'[]'::jsonb")
+    )
+    intent_scores: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    search_degraded: Mapped[bool | None] = mapped_column(Boolean)
+    gate_scores: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    retrieved: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'[]'::jsonb")
+    )
+    approved_links: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'[]'::jsonb")
+    )
+    provider: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
+    latency_ms: Mapped[int | None] = mapped_column(Integer)
+    feedback_rating: Mapped[int | None] = mapped_column(Integer)
+    feedback_comment: Mapped[str | None] = mapped_column(Text)
+    stages: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
+    )
 
 
 class Span(Base):
