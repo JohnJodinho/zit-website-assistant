@@ -18,7 +18,7 @@ Response `200`:
   "enabled": true,
   "rollout_percent": 100,
   "maintenance_message": "ZIT assistant is temporarily unavailable.",
-  "privacy_notice": "Do not enter personal or confidential information."
+  "privacy_notice": "Please don't share private information. Your message is sent to third-party AI services and stored for review for up to 30 days. Our warning may not catch everything."
 }
 ```
 
@@ -42,12 +42,20 @@ With Turnstile disabled, the field may be omitted.
 Response `200`:
 
 ```json
-{"session_token": "<opaque-token>", "expires_in_minutes": 30}
+{
+  "session_token": "<opaque-session-token>",
+  "session_id": "00000000-0000-0000-0000-000000000000",
+  "expires_at": "2026-11-29T12:30:00+00:00",
+  "max_expires_at": "2026-11-29T16:00:00+00:00",
+  "expires_in_minutes": 30
+}
 ```
 
-The token expires after the returned interval (30 minutes by default). The
-server stores only a keyed hash of it. Send it in the JSON body of chat,
-feedback, and client-event requests; do not put it in a URL or log it.
+The token expires after the returned idle interval (30 minutes by default).
+The stable `session_id` is for browser-local history; `expires_at` is the
+current idle deadline and `max_expires_at` is the four-hour maximum. Accepted
+activity extends idle expiry up to that maximum. The server stores only a
+keyed hash of the token. Never put it in a URL or log it.
 
 ### `POST /chat/stream`
 
@@ -203,14 +211,19 @@ Other endpoint errors use these status/code pairs:
 
 The session token is an opaque bearer credential in the JSON body, not an
 `Authorization` header or cookie. It is generated from random bytes, hashed
-with `SESSION_PEPPER` before storage, and expires after `expires_in_minutes`.
-The default is 30 minutes. Create a new session after expiration.
+with `SESSION_PEPPER` before storage, and is never returned after creation.
+The response includes a stable `session_id`, a rolling `expires_at` idle
+deadline, and a fixed `max_expires_at` maximum-age deadline.
 
 Browser clients must use an exact allowed origin configured in
 `WIDGET_ORIGINS`; wildcard origins are not accepted. The API allows `GET`,
-`POST`, `PUT`, `PATCH`, and `DELETE`, and exposes `X-Request-ID`. Configure
-`TRUSTED_PROXY_HOPS` only for the actual proxy chain; client IP rate limits
-otherwise use the direct peer.
+`POST`, `PUT`, `PATCH`, and `DELETE`, and exposes `X-Request-ID`.
+
+Public endpoints do not read or store client IP addresses. Session creation
+is limited to 30 per minute app-wide. Chat, feedback, and client-event calls
+share a limit of 10 per minute per session. These limits are in memory per
+application process. Production requires Turnstile; local development may
+leave it disabled.
 
 ## Example: create a session and stream a question
 
@@ -233,6 +246,6 @@ curl -N -X POST "$API_BASE/api/v1/chat/stream" \
 ## Frontend configuration
 
 The client needs the backend origin, an exact allowed origin added to
-`WIDGET_ORIGINS`, and the desired `TURNSTILE_ENABLED` setting. Turnstile is
-disabled by default; when enabled, the client must send its verification token
-to `POST /sessions`, and the backend must have `TURNSTILE_SECRET` configured.
+`WIDGET_ORIGINS`, and the desired `TURNSTILE_ENABLED` setting. Production
+requires Turnstile to be enabled; when enabled, send its verification token
+to `POST /sessions` and configure `TURNSTILE_SECRET` on the backend.

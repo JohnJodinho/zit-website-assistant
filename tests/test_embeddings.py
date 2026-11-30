@@ -227,6 +227,8 @@ def test_http_embedding_url_is_allowed_only_for_local_development() -> None:
             env="prod",
             database_url=SecretStr("postgresql://db.example.test/app"),
             session_pepper=SecretStr("test-pepper"),
+            turnstile_enabled=True,
+            turnstile_secret=SecretStr("test-turnstile-secret"),
             embedding_api_base_url="http://localhost:8080",
         )
 

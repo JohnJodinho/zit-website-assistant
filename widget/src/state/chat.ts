@@ -1,4 +1,3 @@
-import { ApiError } from "../api/types";
 import type { ApiClient } from "../api/client";
 import { readSse, type StreamResult } from "../api/sse";
 import { SessionManager } from "./session";
@@ -17,14 +16,7 @@ export async function streamWithSession(
   callbacks: SessionCallbacks = {},
 ): Promise<StreamResult> {
   const token = await ensureSession(api, sessions, signal, callbacks);
-  try {
-    return await startStream(api, message, token, signal, onEvent);
-  } catch (error) {
-    if (!isExpiredSession(error)) throw error;
-    sessions.clear();
-    const refreshedToken = await ensureSession(api, sessions, signal, callbacks);
-    return startStream(api, message, refreshedToken, signal, onEvent);
-  }
+  return startStream(api, sessions, message, token, signal, onEvent);
 }
 
 async function ensureSession(
@@ -43,21 +35,15 @@ async function ensureSession(
   return token;
 }
 
-function isExpiredSession(error: unknown): error is ApiError {
-  return (
-    error instanceof ApiError &&
-    error.status === 401 &&
-    error.code === "invalid_or_expired_session"
-  );
-}
-
 async function startStream(
   api: ApiClient,
+  sessions: SessionManager,
   message: string,
   token: string,
   signal: AbortSignal,
   onEvent: Parameters<typeof readSse>[1],
 ): Promise<StreamResult> {
   const response = await api.streamChat(message, token, signal);
+  sessions.markActivity();
   return readSse(response, onEvent, signal);
 }

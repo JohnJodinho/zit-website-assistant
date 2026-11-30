@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chat.limits import SlidingWindowLimiter
-from app.chat.pii import mask_pii
-from app.chat.session_store import create_session_record, find_session, rate_limit_key
+from app.chat.session_store import create_session_record, find_session
+from app.chat.sessions import create_session_token
 from app.chat.streaming import stream_chat
 from app.chat.turn_record import TurnRecord, persist_turn_record
 from app.chat.turnstile import TurnstileUnavailable, verify_turnstile
@@ -62,7 +62,11 @@ async def public_config(request: Request) -> dict[str, object]:
         "enabled": not settings.kill_switch and rollout > 0,
         "rollout_percent": rollout,
         "maintenance_message": settings.maintenance_message,
-        "privacy_notice": "Do not enter personal or confidential information.",
+        "privacy_notice": (
+            "Please don't share private information. Your message is sent to third-party "
+            "AI services and stored for review for up to 30 days. Our warning may not "
+            "catch everything."
+        ),
     }
 
 
@@ -73,18 +77,8 @@ async def create_session(
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, object]:
     settings = request.app.state.settings
-    _require_rollout(request)
-    try:
-        client_key = rate_limit_key(request, settings)
-    except ValueError as exc:
-        raise HTTPException(status_code=503, detail="session_service_not_configured") from exc
-    limiter: SlidingWindowLimiter = request.app.state.session_rate_limiter
-    if not limiter.allow(
-        client_key,
-        limit=settings.session_rate_limit_per_minute,
-        window_seconds=60,
-    ):
-        raise HTTPException(status_code=429, detail="session_rate_limited")
+    token = create_session_token()
+    _require_rollout(request, token)
     if settings.turnstile_enabled:
         turnstile_token = body.turnstile_token
         if not turnstile_token or len(turnstile_token) > 2048:
@@ -99,7 +93,7 @@ async def create_session(
         except TurnstileUnavailable as exc:
             fail_open_limiter: SlidingWindowLimiter = request.app.state.turnstile_fail_open_limiter
             if not fail_open_limiter.allow(
-                client_key,
+                "turnstile-fail-open",
                 limit=settings.turnstile_fail_open_per_minute,
                 window_seconds=60,
             ):
@@ -111,12 +105,27 @@ async def create_session(
         else:
             if not verified:
                 raise HTTPException(status_code=403, detail="turnstile_verification_failed")
+    limiter: SlidingWindowLimiter = request.app.state.session_rate_limiter
+    if not limiter.allow(
+        "session-creation",
+        limit=settings.session_creation_rate_limit_per_minute,
+        window_seconds=60,
+    ):
+        raise HTTPException(status_code=429, detail="session_rate_limited")
     try:
-        token = await create_session_record(session, settings, request)
+        created = await create_session_record(
+            session,
+            settings,
+            token,
+            request.headers.get("user-agent", ""),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=503, detail="session_service_not_configured") from exc
     return {
-        "session_token": token,
+        "session_token": created.session_token,
+        "session_id": str(created.session_id),
+        "expires_at": created.expires_at.isoformat(),
+        "max_expires_at": created.max_expires_at.isoformat(),
         "expires_in_minutes": settings.session_ttl_minutes,
     }
 
@@ -128,26 +137,21 @@ async def chat_stream(
     session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> StreamingResponse:
     settings = request.app.state.settings
-    _require_rollout(request)
     if len(body.message) > settings.message_max_chars:
         raise HTTPException(status_code=413, detail="message_too_long")
     if not body.session_token:
         raise HTTPException(status_code=401, detail="session_required")
     try:
         session_record = await find_session(session, settings, body.session_token)
-        client_key = (
-            session_record.ip_hash
-            if session_record and session_record.ip_hash
-            else rate_limit_key(request, settings)
-        )
     except ValueError as exc:
         raise HTTPException(status_code=503, detail="session_service_not_configured") from exc
     if session_record is None:
         raise HTTPException(status_code=401, detail="invalid_or_expired_session")
+    _require_rollout(request, body.session_token)
     request.state.session_id = session_record.id
     limiter: SlidingWindowLimiter = request.app.state.chat_rate_limiter
     if not limiter.allow(
-        client_key,
+        str(session_record.id),
         limit=settings.chat_rate_limit_per_minute,
         window_seconds=60,
     ):
@@ -156,15 +160,13 @@ async def chat_stream(
     if session_record.id in active_sessions:
         raise HTTPException(status_code=409, detail="session_request_in_progress")
     active_sessions.add(session_record.id)
-    masked, pii_found = mask_pii(body.message)
     trace_id = getattr(request.state, "trace_id", uuid4())
     turn_record = TurnRecord(
         trace_id=trace_id,
         session_id=session_record.id,
         raw_message=body.message,
     )
-    turn_record.rewritten_message = masked
-    turn_record.record("input_preparation", {"pii_masked": pii_found})
+    turn_record.rewritten_message = body.message
     request.state.turn_record = turn_record
 
     async def stream() -> AsyncIterator[bytes]:
@@ -173,7 +175,7 @@ async def chat_stream(
                 request,
                 session,
                 session_record,
-                masked,
+                body.message,
                 trace_id,
             ):
                 turn_record.observe_event(event, payload)
@@ -197,17 +199,13 @@ async def chat_stream(
     )
 
 
-def _require_rollout(request: Request) -> None:
+def _require_rollout(request: Request, identity: str) -> None:
     settings = request.app.state.settings
     if settings.kill_switch or settings.rollout_percent <= 0:
         raise HTTPException(status_code=503, detail="assistant_not_available")
     if settings.rollout_percent >= 100:
         return
-    try:
-        key = rate_limit_key(request, settings)
-    except ValueError as exc:
-        raise HTTPException(status_code=503, detail="session_service_not_configured") from exc
-    bucket = int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) % 100
+    bucket = int(hashlib.sha256(identity.encode()).hexdigest()[:8], 16) % 100
     if bucket >= settings.rollout_percent:
         raise HTTPException(status_code=503, detail="assistant_not_in_rollout")
 
@@ -227,7 +225,7 @@ async def feedback(
         raise HTTPException(status_code=401, detail="invalid_or_expired_session")
     limiter: SlidingWindowLimiter = request.app.state.chat_rate_limiter
     if not limiter.allow(
-        session_record.ip_hash or "unknown",
+        str(session_record.id),
         limit=settings.chat_rate_limit_per_minute,
         window_seconds=60,
     ):
@@ -268,7 +266,7 @@ async def client_events(
         raise HTTPException(status_code=401, detail="invalid_or_expired_session")
     limiter: SlidingWindowLimiter = request.app.state.chat_rate_limiter
     if not limiter.allow(
-        session_record.ip_hash or "unknown",
+        str(session_record.id),
         limit=settings.chat_rate_limit_per_minute,
         window_seconds=60,
     ):

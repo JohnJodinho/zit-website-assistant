@@ -12,6 +12,7 @@ var ZitAssistantLoader=(function(b){"use strict";const M=`:root,\r
   --muted: #a9b7c4;\r
   --line: #1f3347;\r
   --danger: #ff8a80;\r
+  --danger-soft: rgb(255 138 128 / 16%);\r
   --success: #8bd6b4;\r
   --font-display: "Nunito Sans", "Segoe UI", sans-serif;\r
   --font-body: "Roboto", "Segoe UI", sans-serif;\r

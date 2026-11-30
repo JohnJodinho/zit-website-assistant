@@ -51,7 +51,6 @@ class Settings(BaseSettings):
     public_docs_enabled: bool = False
     widget_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     admin_ip_allowlist: str = ""
-    trusted_proxy_hops: int = 0
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     git_sha: str = "local"
     sentry_dsn: SecretStr = SecretStr("placeholder")
@@ -71,8 +70,8 @@ class Settings(BaseSettings):
     session_ttl_minutes: int = 30
     session_max_hours: int = 4
     session_cache_seconds: int = 300
-    session_rate_limit_per_minute: int = 10
-    chat_rate_limit_per_minute: int = 30
+    session_creation_rate_limit_per_minute: int = 30
+    chat_rate_limit_per_minute: int = 10
     turnstile_enabled: bool = False
     turnstile_secret: SecretStr | None = None
     turnstile_fail_open_per_minute: int = 1
@@ -104,6 +103,8 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL is required in prod")
         if not self._has_value(self.session_pepper):
             raise ValueError("SESSION_PEPPER is required in prod")
+        if not self.turnstile_enabled:
+            raise ValueError("TURNSTILE_ENABLED must be true in prod")
 
     def _validate_resource_settings(self) -> None:
         if self.db_pool_size < 1:
@@ -125,13 +126,11 @@ class Settings(BaseSettings):
             raise ValueError("ETL percentage limits must be between 0 and 100")
         if self.chunk_hard_max_tokens < 1:
             raise ValueError("CHUNK_HARD_MAX_TOKENS must be positive")
-        if self.trusted_proxy_hops < 0:
-            raise ValueError("TRUSTED_PROXY_HOPS cannot be negative")
         if (
             min(
                 self.session_ttl_minutes,
                 self.session_max_hours,
-                self.session_rate_limit_per_minute,
+                self.session_creation_rate_limit_per_minute,
                 self.chat_rate_limit_per_minute,
                 self.turnstile_fail_open_per_minute,
             )

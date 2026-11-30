@@ -26,6 +26,25 @@ def test_production_requires_database_and_session_pepper() -> None:
         )
 
 
+def test_production_requires_turnstile() -> None:
+    production_settings = {
+        "_env_file": None,
+        "env": "prod",
+        "database_url": SecretStr("postgresql://user:password@example.com/database"),
+        "session_pepper": SecretStr("test-pepper"),
+    }
+
+    with pytest.raises(ValidationError, match="TURNSTILE_ENABLED must be true"):
+        Settings(**production_settings)
+
+    settings = Settings(
+        **production_settings,
+        turnstile_enabled=True,
+        turnstile_secret=SecretStr("test-secret"),
+    )
+    assert settings.turnstile_enabled is True
+
+
 @pytest.mark.parametrize(
     "values",
     [

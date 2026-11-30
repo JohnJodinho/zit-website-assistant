@@ -19,6 +19,10 @@ def hash_session_token(token: str, pepper: str) -> str:
     ).hexdigest()
 
 
-def session_expiry(minutes: int, max_hours: int) -> datetime:
-    now = datetime.now(UTC)
-    return min(now + timedelta(minutes=minutes), now + timedelta(hours=max_hours))
+def session_expiry(minutes: int, max_hours: int, now: datetime | None = None) -> datetime:
+    current = now or datetime.now(UTC)
+    return min(current + timedelta(minutes=minutes), current + timedelta(hours=max_hours))
+
+
+def session_max_expiry(created_at: datetime, max_hours: int) -> datetime:
+    return created_at + timedelta(hours=max_hours)

@@ -12,6 +12,7 @@
   --muted: #a9b7c4;
   --line: #1f3347;
   --danger: #ff8a80;
+  --danger-soft: rgb(255 138 128 / 16%);
   --success: #8bd6b4;
   --font-display: "Nunito Sans", "Segoe UI", sans-serif;
   --font-body: "Roboto", "Segoe UI", sans-serif;

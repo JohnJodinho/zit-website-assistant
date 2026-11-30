@@ -11,7 +11,8 @@ function configResponse(enabled = true): Response {
     enabled,
     rollout_percent: 100,
     maintenance_message: "",
-    privacy_notice: "Do not enter personal or confidential information.",
+    privacy_notice:
+      "Please don't share private information. Your message is sent to third-party AI services and stored for review for up to 30 days. Our warning may not catch everything.",
   });
 }
 

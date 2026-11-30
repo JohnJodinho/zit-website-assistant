@@ -8,11 +8,23 @@ describe("createApiClient", () => {
   it("uses an empty object to create a session when Turnstile is off", async () => {
     const fetcher: typeof fetch = async (_input, init) => {
       expect(init?.body).toBe("{}");
-      return Response.json({ session_token: sessionToken, expires_in_minutes: 30 });
+      return Response.json({
+        session_token: sessionToken,
+        session_id: "00000000-0000-4000-8000-000000000001",
+        expires_at: "2026-11-29T12:30:00+00:00",
+        max_expires_at: "2026-11-29T16:00:00+00:00",
+        expires_in_minutes: 30,
+      });
     };
     const api = createApiClient("https://api.example.invalid", fetcher);
 
-    await expect(api.createSession()).resolves.toBe(sessionToken);
+    await expect(api.createSession()).resolves.toEqual({
+      sessionToken,
+      sessionId: "00000000-0000-4000-8000-000000000001",
+      idleExpiresAt: Date.parse("2026-11-29T12:30:00+00:00"),
+      maxExpiresAt: Date.parse("2026-11-29T16:00:00+00:00"),
+      idleTimeoutMs: 1_800_000,
+    });
   });
 
   it("validates config responses instead of trusting network data", async () => {

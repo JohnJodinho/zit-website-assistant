@@ -38,7 +38,10 @@ export function mockBackendPlugin(): Plugin {
           requestUrl.pathname,
           () => {
             sessionNumber += 1;
-            return `mock_token_${String(sessionNumber).padStart(32, "0")}`;
+            return {
+              sessionId: `00000000-0000-4000-8000-${String(sessionNumber).padStart(12, "0")}`,
+              sessionToken: `mock_token_${String(sessionNumber).padStart(32, "0")}`,
+            };
           },
           () => {
             expiredResponseSent = true;
@@ -60,7 +63,7 @@ async function handleRequest(
   request: IncomingMessage,
   response: ServerResponse,
   pathname: string,
-  newSessionToken: () => string,
+  newSession: () => { sessionId: string; sessionToken: string },
   markExpiredResponse: () => void,
   wasExpiredResponseSent: () => boolean,
 ): Promise<void> {
@@ -73,11 +76,17 @@ async function handleRequest(
   const endpoint = `/${segments.slice(2).join("/")}`;
   const handlers: Record<string, () => void | Promise<void>> = {
     "GET /api/v1/config": () => sendConfig(response, state),
-    "POST /api/v1/sessions": () =>
+    "POST /api/v1/sessions": () => {
+      const session = newSession();
+      const now = Date.now();
       sendJson(response, 200, {
-        session_token: newSessionToken(),
+        session_id: session.sessionId,
+        session_token: session.sessionToken,
+        expires_at: new Date(now + 30 * 60_000).toISOString(),
+        max_expires_at: new Date(now + 4 * 60 * 60_000).toISOString(),
         expires_in_minutes: 30,
-      }),
+      });
+    },
     "POST /api/v1/chat/stream": () =>
       sendChat(response, request, state, markExpiredResponse, wasExpiredResponseSent),
     "POST /api/v1/feedback": () =>
@@ -98,7 +107,8 @@ function sendConfig(response: ServerResponse, state: string): void {
     rollout_percent: 100,
     maintenance_message:
       state === "maintenance" ? "The assistant is taking a short break. Please contact admissions." : "",
-    privacy_notice: "Do not enter personal or confidential information.",
+    privacy_notice:
+      "Please don't share private information. Your message is sent to third-party AI services and stored for review for up to 30 days. Our warning may not catch everything.",
   });
 }
 

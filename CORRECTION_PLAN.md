@@ -298,6 +298,15 @@ Format: `P<phase> Q<n>: <question in 5 words> -> <John's answer> (date)`
 P1 Q1: Raw message retention period -> Store raw messages for 30 days (2026-11-29)
 P1 Q2: Feedback comment format -> Up/down rating plus optional short, length-limited comment (2026-11-29)
 P1 Q3: Phase 1 IP test scope -> Limit the test to request traces and turn records; leave existing session IP handling for Phase 2 (2026-11-29)
+P2 Q1: Abuse limits and IP privacy -> No IP tracking; 10 messages per minute per session; 30 new sessions per minute app-wide; Turnstile required before public launch (2026-11-29)
+P2 Q2: PII warning behavior -> Strong warning and allow sending only after visible confirmation (2026-11-29)
+P2 Q3: Third-party processing and retention -> Confirmed: original messages go to third-party AI services and remain in turn records for 30 days; free-tier provider terms may allow use (2026-11-29)
+P2 Q4: Live PII checks -> Emails, Nigerian and international phones, 11-digit ID-style numbers, dates of birth, best-effort name phrases, and best-effort street addresses (2026-11-29)
+P2 Q5: Session expiry timing -> 30 minutes idle, 4 hours maximum age, warn 2 minutes before the first expiry (2026-11-29)
+P2 Q6: Browser history limits -> Keep 10 message entries and 6,000 total characters (2026-11-29)
+P2 Q7: Privacy notice wording and placement -> Approve proposed copy; show on first use and keep a reminder by the composer (2026-11-29)
+P2 Q8: History overflow behavior -> Use a rolling window: remove oldest whole messages to retain the newest within both limits; oversized single messages are not saved for reopening (2026-11-29)
+P2 Q9: Turnstile launch requirement -> Require Turnstile before public launch (2026-11-29)
 
 ---
 
@@ -305,8 +314,8 @@ P1 Q3: Phase 1 IP test scope -> Limit the test to request traces and turn record
 
 | Phase | Name                                    | State       |
 | ----- | --------------------------------------- | ----------- |
-| 1     | Eyes first: request and turn records    | Report ready (waiting for John) |
-| 2     | Input safety and sessions in the widget | Not started |
+| 1     | Eyes first: request and turn records    | Approved |
+| 2     | Input safety and sessions in the widget | Report ready (waiting for John) |
 | 3     | Conversation memory and the rewriter    | Not started |
 | 4     | The two gates and intent classification | Not started |
 | 5     | Search, fallbacks and contact details   | Not started |
@@ -315,4 +324,4 @@ P1 Q3: Phase 1 IP test scope -> Limit the test to request traces and turn record
 | 8     | Release readiness                       | Not started |
 
 States: Not started, Questions asked, Building, Testing, Report ready (waiting for John), Approved.
-**Current phase:** 1 (report ready; waiting for John's approval).
+**Current phase:** 2 (report ready; waiting for John's approval).

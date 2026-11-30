@@ -3,18 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from app.chat.models import eligible_models, parse_llm_models
-from app.chat.pii import mask_pii
 from app.chat.quota import QuotaManager, QuotaRecord
 from app.chat.sessions import create_session_token, hash_session_token
-
-
-def test_pii_masking_removes_personal_data() -> None:
-    text = "My name is Ada. Email ada@example.com, phone +2348012345678, NIN 12345678901."
-    masked, found = mask_pii(text)
-    assert "ada@example.com" not in masked
-    assert "+2348012345678" not in masked
-    assert "12345678901" not in masked
-    assert {"email", "phone", "nin_bvn", "name"} <= set(found)
 
 
 def test_free_only_model_flags() -> None:

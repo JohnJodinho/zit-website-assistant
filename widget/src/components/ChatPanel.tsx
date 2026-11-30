@@ -18,6 +18,7 @@ type Props = {
   statusMessage: string;
   messageHint: string;
   remainingSeconds: number;
+  sessionRemainingSeconds: number;
   busy: boolean;
   messages: ChatMessage[];
   mode: LayoutMode;
@@ -111,6 +112,7 @@ function renderPanelContent(
       privacyDismissed={props.privacyDismissed}
       privacyUrl={props.privacyUrl}
       remainingSeconds={props.remainingSeconds}
+      sessionRemainingSeconds={props.sessionRemainingSeconds}
       showJump={props.showJump}
       streaming={props.streaming}
       turnstileResetKey={props.turnstileResetKey}
@@ -145,6 +147,7 @@ type ActiveProps = {
   privacyDismissed: boolean;
   privacyUrl: string;
   remainingSeconds: number;
+  sessionRemainingSeconds: number;
   showJump: boolean;
   streaming: boolean;
   turnstileResetKey: number;
@@ -154,44 +157,9 @@ type ActiveProps = {
 function ActiveConversation(props: ActiveProps) {
   return (
     <>
-      {props.messages.length === 0 ? (
-        <div className="welcome-content">
-          <div className="welcome-mark"><ShieldCheck aria-hidden="true" size={25} /></div>
-          <p className="eyebrow">WELCOME TO ZIT</p>
-          <h1>{props.maintenance ? "We’ll be back soon." : "How can I help you today?"}</h1>
-          <p className="welcome-copy">
-            {props.maintenance
-              ? props.maintenance
-              : "Ask about courses, fees, applying, programmes, facilities, or how to contact us."}
-          </p>
-          {!props.maintenance && <SuggestionChips onSelect={props.onSuggest} />}
-          {props.maintenance && props.contactUrl && (
-            <a className="contact-link" href={props.contactUrl} rel="noopener noreferrer" target="_blank">
-              Contact admissions
-            </a>
-          )}
-        </div>
-      ) : (
-        <div className="message-list" onScroll={props.onListScroll} ref={props.messageListRef} aria-label="Conversation">
-          {props.messages.map((message) => (
-            <MessageItem
-              contactUrl={props.contactUrl}
-              copiedMessageId={props.copiedMessageId}
-              key={message.id}
-              message={message}
-              onCopy={props.onCopy}
-              onFeedback={props.onFeedback}
-              onRetry={() => props.onRetry(message.id)}
-            />
-          ))}
-          {props.showJump && (
-            <button className="jump-latest" onClick={props.onJump} type="button">
-              <ArrowDown aria-hidden="true" size={15} />
-              Jump to latest
-            </button>
-          )}
-          <div className="sr-only" aria-live="polite" aria-atomic="true">{props.announcement}</div>
-        </div>
+      <ConversationContent {...props} />
+      {props.sessionRemainingSeconds > 0 && props.sessionRemainingSeconds <= 120 && (
+        <SessionExpiryNotice remainingSeconds={props.sessionRemainingSeconds} />
       )}
       {!props.privacyDismissed && props.messages.length === 0 && (
         <PrivacyCard
@@ -212,11 +180,95 @@ function ActiveConversation(props: ActiveProps) {
         onChange={props.onDraftChange}
         onStop={props.onStop}
         onSubmit={props.onSubmit}
+        privacyNotice={props.privacy}
         remainingSeconds={props.remainingSeconds}
         streaming={props.streaming}
         value={props.draft}
       />
     </>
+  );
+}
+
+function ConversationContent(props: ActiveProps) {
+  if (props.messages.length === 0) {
+    return (
+      <WelcomeContent
+        contactUrl={props.contactUrl}
+        maintenance={props.maintenance}
+        onSuggest={props.onSuggest}
+      />
+    );
+  }
+  return <MessageConversation {...props} />;
+}
+
+function WelcomeContent({
+  contactUrl,
+  maintenance,
+  onSuggest,
+}: {
+  contactUrl: string;
+  maintenance: string;
+  onSuggest(question: string): void;
+}) {
+  const heading = maintenance ? "We’ll be back soon." : "How can I help you today?";
+  const copy = maintenance
+    ? maintenance
+    : "Ask about courses, fees, applying, programmes, facilities, or how to contact us.";
+  return (
+    <div className="welcome-content">
+      <div className="welcome-mark"><ShieldCheck aria-hidden="true" size={25} /></div>
+      <p className="eyebrow">WELCOME TO ZIT</p>
+      <h1>{heading}</h1>
+      <p className="welcome-copy">{copy}</p>
+      {!maintenance && <SuggestionChips onSelect={onSuggest} />}
+      {maintenance && contactUrl && (
+        <a className="contact-link" href={contactUrl} rel="noopener noreferrer" target="_blank">
+          Contact admissions
+        </a>
+      )}
+    </div>
+  );
+}
+
+function MessageConversation(props: ActiveProps) {
+  return (
+    <div
+      aria-label="Conversation"
+      className="message-list"
+      onScroll={props.onListScroll}
+      ref={props.messageListRef}
+    >
+      {props.messages.map((message) => (
+        <MessageItem
+          contactUrl={props.contactUrl}
+          copiedMessageId={props.copiedMessageId}
+          key={message.id}
+          message={message}
+          onCopy={props.onCopy}
+          onFeedback={props.onFeedback}
+          onRetry={() => props.onRetry(message.id)}
+        />
+      ))}
+      {props.showJump && (
+        <button className="jump-latest" onClick={props.onJump} type="button">
+          <ArrowDown aria-hidden="true" size={15} />
+          Jump to latest
+        </button>
+      )}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">{props.announcement}</div>
+    </div>
+  );
+}
+
+function SessionExpiryNotice({ remainingSeconds }: { remainingSeconds: number }) {
+  const remaining = remainingSeconds >= 60
+    ? `${Math.ceil(remainingSeconds / 60)} minutes`
+    : `${remainingSeconds} seconds`;
+  return (
+    <aside className="session-expiry-notice" role="status">
+      <p>Your chat session expires in {remaining}. After that, a new chat will start.</p>
+    </aside>
   );
 }
 

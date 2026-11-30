@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Iterator
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 from app.api.public.chat import ChatRequest, chat_stream
+from app.chat.session_store import CreatedSession
 from app.chat.turnstile import TurnstileUnavailable
 from app.config import Settings
 from app.db.models import Trace, TurnRecord
@@ -72,15 +74,24 @@ def test_public_config_reports_rollout_state() -> None:
 
     settings = Settings(_env_file=None, rollout_percent=100)
     with TestClient(create_app(settings)) as client:
-        assert client.get("/api/v1/config").json()["enabled"] is True
+        response = client.get("/api/v1/config").json()
+        assert response["enabled"] is True
+        assert "third-party AI services" in response["privacy_notice"]
+        assert "30 days" in response["privacy_notice"]
 
 
 def test_session_route_creates_token_when_rollout_is_enabled(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def create_record(*_: object) -> str:
-        return "a" * 43
+    async def create_record(*_: object) -> CreatedSession:
+        now = datetime.now(UTC)
+        return CreatedSession(
+            "a" * 43,
+            UUID(int=1),
+            now + timedelta(minutes=30),
+            now + timedelta(hours=4),
+        )
 
     monkeypatch.setattr("app.api.public.chat.create_session_record", create_record)
 
@@ -88,9 +99,54 @@ def test_session_route_creates_token_when_rollout_is_enabled(
 
     assert response.status_code == 200
     assert response.json()["session_token"] == "a" * 43
+    assert response.json()["session_id"] == str(UUID(int=1))
+    assert response.json()["expires_in_minutes"] == 30
+    assert response.json()["expires_at"]
+    assert response.json()["max_expires_at"]
 
 
-def test_turnstile_failure_uses_only_one_fail_open_per_client(
+def test_session_creation_limit_is_app_wide_and_ignores_client_ip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app(
+        Settings(
+            _env_file=None,
+            rollout_percent=100,
+            session_pepper=SecretStr("local-test-pepper"),
+            session_creation_rate_limit_per_minute=1,
+        )
+    )
+
+    async def session_override() -> AsyncGenerator[None, None]:
+        yield None
+
+    async def create_record(*_: object) -> CreatedSession:
+        now = datetime.now(UTC)
+        return CreatedSession(
+            "a" * 43,
+            UUID(int=1),
+            now + timedelta(minutes=30),
+            now + timedelta(hours=4),
+        )
+
+    app.dependency_overrides[get_db_session] = session_override
+    monkeypatch.setattr("app.api.public.chat.create_session_record", create_record)
+
+    with TestClient(app, client=("192.0.2.10", 1234)) as first_client:
+        first = first_client.post("/api/v1/sessions", json={})
+    with TestClient(app, client=("198.51.100.12", 5678)) as second_client:
+        second = second_client.post(
+            "/api/v1/sessions",
+            json={},
+            headers={"X-Forwarded-For": "203.0.113.1"},
+        )
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert second.json()["error"]["code"] == "session_rate_limited"
+
+
+def test_turnstile_failure_uses_only_one_app_wide_fail_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = create_app(
@@ -110,8 +166,14 @@ def test_turnstile_failure_uses_only_one_fail_open_per_client(
     async def unavailable(*_: object, **__: object) -> bool:
         raise TurnstileUnavailable
 
-    async def create_record(*_: object) -> str:
-        return "a" * 43
+    async def create_record(*_: object) -> CreatedSession:
+        now = datetime.now(UTC)
+        return CreatedSession(
+            "a" * 43,
+            UUID(int=1),
+            now + timedelta(minutes=30),
+            now + timedelta(hours=4),
+        )
 
     app.dependency_overrides[get_db_session] = session_override
     monkeypatch.setattr("app.api.public.chat.verify_turnstile", unavailable)
@@ -132,11 +194,40 @@ def test_turnstile_failure_uses_only_one_fail_open_per_client(
     assert second.json()["error"]["code"] == "turnstile_temporarily_unavailable"
 
 
-def test_chat_route_requires_session_and_masks_pii_before_streaming(
+def test_chat_rate_limit_is_bound_to_session_not_forwarded_ip(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    record = SimpleNamespace(id=UUID(int=1), ip_hash="client-hash")
+    session_record = SimpleNamespace(id=UUID(int=24))
+
+    async def find_record(*_: object) -> SimpleNamespace:
+        return session_record
+
+    async def fake_stream_chat(*_: object) -> AsyncGenerator[tuple[str, dict[str, object]], None]:
+        yield "done", {"degraded": False}
+
+    monkeypatch.setattr("app.api.public.chat.find_session", find_record)
+    monkeypatch.setattr("app.api.public.chat.stream_chat", fake_stream_chat)
+
+    responses = [
+        client.post(
+            "/api/v1/chat/stream",
+            json={"message": "Question", "session_token": "a" * 43},
+            headers={"X-Forwarded-For": f"203.0.113.{index}"},
+        )
+        for index in range(1, 12)
+    ]
+
+    assert all(response.status_code == 200 for response in responses[:10])
+    assert responses[10].status_code == 429
+    assert responses[10].json()["error"]["code"] == "chat_rate_limited"
+
+
+def test_chat_route_requires_session_and_sends_original_message_unchanged(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = SimpleNamespace(id=UUID(int=1))
     streamed_questions: list[str] = []
 
     async def find_record(*_: object) -> SimpleNamespace:
@@ -169,7 +260,7 @@ def test_chat_route_requires_session_and_masks_pii_before_streaming(
 
     assert response.status_code == 200
     assert "event: done" in response.text
-    assert "ada@example.com" not in streamed_questions[0]
+    assert streamed_questions[0] == "My email is ada@example.com"
     assert client.app.state.active_sessions == set()
 
 
@@ -177,7 +268,7 @@ def test_normal_chat_stream_persists_a_complete_turn(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    session_record = SimpleNamespace(id=UUID(int=12), ip_hash="client-hash")
+    session_record = SimpleNamespace(id=UUID(int=12))
     store = FakeTurnRecordSessionFactory()
     client.app.state.session_factory = store
 
@@ -222,7 +313,7 @@ async def test_closing_a_chat_stream_persists_the_interrupted_turn(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    session_record = SimpleNamespace(id=UUID(int=13), ip_hash="client-hash")
+    session_record = SimpleNamespace(id=UUID(int=13))
     store = FakeTurnRecordSessionFactory()
     client.app.state.session_factory = store
 
@@ -275,7 +366,7 @@ def test_feedback_and_client_events_are_bound_to_the_session(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    record = SimpleNamespace(id=UUID(int=7), ip_hash="client-hash")
+    record = SimpleNamespace(id=UUID(int=7))
     trace = SimpleNamespace(session_id=record.id, feedback=None)
     turn = SimpleNamespace(
         session_id=record.id,
