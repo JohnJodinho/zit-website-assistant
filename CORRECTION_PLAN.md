@@ -313,6 +313,15 @@ P3 Q3: Rewriter model and errors -> Use Gemini 3.1 Flash Lite; on provider error
 P3 Q4: Rewriter timeout behavior -> Use a 3-second timeout; on timeout continue with the original message (2026-11-30)
 P3 Q5: Live evaluation follow-up -> Increase timeout to 5 seconds; require at least 85% accuracy in follow-up and injection categories, and run a fresh labelled set capped at 30 free calls (2026-11-30)
 P3 Q6: Accuracy target revision -> Set both follow-up and injection minimum accuracy to 80%; keep the 5-second timeout (2026-11-30)
+P3 Approval -> Approved; proceed to Phase 4 (2026-11-30)
+P4 Q1: Gate vocabulary and replies -> Approve the proposed whole-message greeting, thanks and goodbye vocabulary and reply pools (2026-11-30)
+P4 Q2: Fast-path intents -> Contact, apply, fee, duration and requirements are fast-path candidates; scholarship, list_courses, compare and uncertain/other questions go to search (2026-11-30)
+P4 Q3: Fast-path confidence rule -> Compare threshold-only, top-ranked and threshold plus margin plus other labels; prefer the cautious method based on wrong fast paths (2026-11-30)
+P4 Q4: Routing accuracy target -> Run the planned labelled tests, select the optimal approach from measured results, and report the target/results without asking John for a numeric target (2026-11-30)
+P4 Q5: Cohere budget warning and stop -> Warn at 80% of the monthly allowance and fail soft to search at 100%; throttle at 10 requests/minute (2026-11-30)
+P4 Q6: Compatible rerank API shape -> Keep the Cohere v2 rerank request and response shape; only environment settings change (2026-11-30)
+P4 Q7: Monthly usage counter persistence -> Use a shared persistent counter that coordinates processes and survives restarts (2026-11-30)
+P4 Evaluation: Held-out Cohere routing -> Select threshold plus margin plus other labels: each candidate had 1 wrong fast path, so prefer the cautious gate; selected method has 3 correct fast paths and 5 missed on 25 held-out cases; top-label accuracy was 92%. Thresholds: contact 0.24206406, apply 0.07748929, fee 0.098220356, duration 0.025803376, requirements 0.085634165; minimum margin 0.017374639 (2026-11-30)
 
 ---
 
@@ -322,12 +331,12 @@ P3 Q6: Accuracy target revision -> Set both follow-up and injection minimum accu
 | ----- | --------------------------------------- | ----------- |
 | 1     | Eyes first: request and turn records    | Approved |
 | 2     | Input safety and sessions in the widget | Approved |
-| 3     | Conversation memory and the rewriter    | Report ready (waiting for John) |
-| 4     | The two gates and intent classification | Not started |
+| 3     | Conversation memory and the rewriter    | Approved |
+| 4     | The two gates and intent classification | Report ready (waiting for John) |
 | 5     | Search, fallbacks and contact details   | Not started |
 | 6     | Answer generation and streaming         | Not started |
 | 7     | Widget experience fixes                 | Not started |
 | 8     | Release readiness                       | Not started |
 
 States: Not started, Questions asked, Building, Testing, Report ready (waiting for John), Approved.
-**Current phase:** 3 (report ready under revised 80% targets; waiting for John's approval).
+**Current phase:** 4 (report ready; waiting for John's approval).

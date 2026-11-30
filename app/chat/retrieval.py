@@ -15,7 +15,8 @@ from app.content.snapshot import ContentSnapshot, SnapshotChunk, SnapshotLink
 from app.embeddings.client import EmbeddingServiceError
 from app.obs.logging import get_logger
 from app.search.hybrid import InMemoryHybridSearch, SearchHit
-from app.search.intent import detect_intents
+from app.search.intent import choose_smalltalk_reply, match_smalltalk
+from app.search.intent_router import IntentRoute, classify_message
 
 _NOT_SURE = (
     "I'm not sure based on the information available. Please contact ZIT Admissions for help."
@@ -45,17 +46,34 @@ async def prepare_chat_plan(
 ) -> ChatPlan:
     settings: Settings = request.app.state.settings
     if injection_detected:
+        _record_smalltalk_gate(request, "not_run", reason="injection_refusal")
         return _direct_plan(
             "refusal",
             _INJECTION_REFUSAL,
             frozenset({"injection"}),
         )
-    intents = detect_intents(question)
+    smalltalk = match_smalltalk(question)
+    if smalltalk is not None:
+        _record_smalltalk_gate(request, "matched", category=smalltalk)
+        _record_intent_route(
+            request,
+            IntentRoute((), None, {}, False, "smalltalk_gate", "not_run", None, 0),
+        )
+        return _direct_plan(
+            smalltalk,
+            choose_smalltalk_reply(smalltalk),
+            frozenset({smalltalk}),
+        )
+
+    _record_smalltalk_gate(request, "not_matched")
+    intent_route = await classify_message(request, question)
+    _record_intent_route(request, intent_route)
+    intents = frozenset(intent_route.labels)
     if snapshot is None:
         return _direct_plan("not_sure", _NOT_SURE, intents, degraded=True)
 
     entity = _match_entity(question, snapshot)
-    fast = _fast_response(question, intents, entity, snapshot, settings)
+    fast = _fast_response(question, intents, entity, snapshot) if intent_route.fast_path else None
     if fast is not None:
         return fast
 
@@ -106,29 +124,10 @@ def _fast_response(
     intents: frozenset[str],
     entity: tuple[str, str] | None,
     snapshot: ContentSnapshot,
-    settings: Settings,
 ) -> ChatPlan | None:
-    if settings.fast_greeting and "greeting" in intents:
-        return _direct_plan(
-            "greeting",
-            "Hello! I can help with ZIT courses, fees, duration, and applications.",
-            intents,
-        )
-    if settings.fast_thanks_bye and "thanks_bye" in intents:
-        return _direct_plan(
-            "thanks_bye",
-            "You're welcome. Let me know if I can help with ZIT information.",
-            intents,
-        )
-    if settings.fast_contact and "contact" in intents:
+    if "contact" in intents:
         return _contact_plan(intents, snapshot)
-    if settings.fast_apply and "apply" in intents:
-        if entity is None:
-            return _direct_plan(
-                "clarify",
-                "Which ZIT course would you like to apply for?",
-                intents,
-            )
+    if "apply" in intents and entity is not None:
         link = _entity_link(snapshot, entity[0], "apply")
         if link is not None:
             return ChatPlan(
@@ -141,7 +140,7 @@ def _fast_response(
                 degraded=False,
                 confidence={},
             )
-    if settings.fast_field and entity is not None:
+    if entity is not None:
         field = _field_for_intent(intents)
         if field is not None:
             chunk = _entity_chunk(snapshot, entity[0], field)
@@ -173,8 +172,6 @@ def _fast_response(
                         degraded=False,
                         confidence={"entity": 1.0},
                     )
-    if settings.fast_category and "list_courses" in intents:
-        return _category_response(question, intents, snapshot)
     return None
 
 
@@ -214,7 +211,6 @@ def _field_for_intent(intents: frozenset[str]) -> str | None:
         ("fee", "tuition"),
         ("duration", "duration"),
         ("requirements", "entry_requirements"),
-        ("scholarship", "tuition"),
     ):
         if intent in intents:
             return field
@@ -246,33 +242,6 @@ def _entity_link(
     suffix = entity_key.removeprefix("course:")
     link_key = f"{action}:{suffix}"
     return next((link for link in snapshot.links if link.link_key == link_key), None)
-
-
-def _category_response(
-    question: str,
-    intents: frozenset[str],
-    snapshot: ContentSnapshot,
-) -> ChatPlan:
-    query = " ".join(_TOKEN.findall(question.casefold()))
-    matches: dict[str, str] = {}
-    for chunk in snapshot.chunks:
-        category = chunk.metadata.get("category")
-        title = chunk.metadata.get("title")
-        if (
-            chunk.kind == "course_facts"
-            and isinstance(category, str)
-            and isinstance(title, str)
-            and " ".join(_TOKEN.findall(category.casefold())) in query
-        ):
-            matches[chunk.doc_key] = title
-    if not matches:
-        return _direct_plan("clarify", "Which course category are you interested in?", intents)
-    names = sorted(matches.values())[:10]
-    return _direct_plan(
-        "category",
-        "Courses in that category include: " + ", ".join(names) + ".",
-        intents,
-    )
 
 
 def _contact_plan(
@@ -368,3 +337,41 @@ def _direct_plan(
 
 def _float_value(value: object) -> float:
     return float(value) if isinstance(value, int | float) else 0.0
+
+
+def _record_smalltalk_gate(
+    request: Request,
+    status: str,
+    **data: str,
+) -> None:
+    from app.chat.turn_record import TurnRecord
+
+    turn_record = getattr(getattr(request, "state", None), "turn_record", None)
+    if isinstance(turn_record, TurnRecord):
+        turn_record.record("smalltalk_gate", {"status": status, **data})
+
+
+def _record_intent_route(request: Request, route: IntentRoute) -> None:
+    from app.chat.turn_record import TurnRecord
+
+    turn_record = getattr(getattr(request, "state", None), "turn_record", None)
+    if not isinstance(turn_record, TurnRecord):
+        return
+    settings: Settings = request.app.state.settings
+    turn_record.intent_scores = route.scores or None
+    turn_record.record(
+        "cohere_intent",
+        {
+            "status": route.status,
+            "provider": "cohere" if route.model is not None else None,
+            "model": route.model,
+            "latency_ms": route.latency_ms,
+            "top_label": route.top_label,
+            "intents": list(route.labels),
+            "fast_path": route.fast_path,
+            "reason": route.reason,
+            "method": settings.cohere_intent_method,
+            "thresholds": settings.cohere_intent_thresholds,
+            "minimum_margin": settings.cohere_intent_min_margin,
+        },
+    )

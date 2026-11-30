@@ -7,6 +7,7 @@ def test_orm_metadata_covers_the_foundation_schema() -> None:
         "assistant.api_keys",
         "assistant.audit_log",
         "assistant.chunks",
+        "assistant.cohere_usage_monthly",
         "assistant.documents",
         "assistant.error_events",
         "assistant.eval_cases",

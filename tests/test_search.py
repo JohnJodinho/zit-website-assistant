@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from app.content.snapshot import ContentSnapshot, SnapshotChunk, SnapshotLink
 from app.search.hybrid import InMemoryHybridSearch
-from app.search.intent import detect_intents
+from app.search.intent import match_smalltalk
 
 
 def snapshot() -> ContentSnapshot:
@@ -85,7 +85,6 @@ def test_bm25_gate_uses_normalized_query_coverage() -> None:
     assert unrelated["best_bm25"] < 0.3
 
 
-def test_intent_rules() -> None:
-    intents = detect_intents("How do I apply for cybersecurity?")
-    assert "apply" in intents
-    assert "fee" not in intents
+def test_smalltalk_gate_matches_a_whole_greeting_only() -> None:
+    assert match_smalltalk("Helllo!!! 👋") == "greeting"
+    assert match_smalltalk("Hello, how can I apply for Physics?") is None

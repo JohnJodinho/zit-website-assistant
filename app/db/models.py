@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -10,6 +10,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -154,6 +155,29 @@ class TurnRecord(Base):
     feedback_comment: Mapped[str | None] = mapped_column(Text)
     stages: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=sql_text("'{}'::jsonb")
+    )
+
+
+class CohereUsageMonthly(Base):
+    __tablename__ = "cohere_usage_monthly"
+    __table_args__ = (
+        CheckConstraint(
+            "calls_used BETWEEN 0 AND 1000",
+            name="cohere_usage_monthly_calls_check",
+        ),
+        CheckConstraint(
+            "cardinality(recent_calls) <= 10",
+            name="cohere_usage_monthly_recent_calls_check",
+        ),
+        {"schema": "assistant"},
+    )
+
+    month_start: Mapped[date] = mapped_column(Date, primary_key=True)
+    calls_used: Mapped[int] = mapped_column(Integer, nullable=False)
+    recent_calls: Mapped[list[datetime]] = mapped_column(
+        ARRAY(DateTime(timezone=True)),
+        nullable=False,
+        server_default=sql_text("'{}'::timestamptz[]"),
     )
 
 

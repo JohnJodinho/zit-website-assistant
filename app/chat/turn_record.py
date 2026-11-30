@@ -19,6 +19,7 @@ from app.obs.logging import get_logger
 TURN_MESSAGE_RETENTION_DAYS = 30
 _NOT_RUN_STAGES = (
     "rewriter",
+    "smalltalk_gate",
     "cohere_intent",
     "snapshot_recovery",
     "direct_faq_contract",
@@ -90,14 +91,10 @@ class TurnRecord:
         ]
         self.record("snapshot", {"available": snapshot_available})
         self.record(
-            "legacy_intent_detection",
-            {"intents": self.detected_intents},
-        )
-        self.record(
             "planning",
             {
                 "path": self.path,
-                "intent_scores": None,
+                "intent_scores": self.intent_scores,
                 "search_degraded": self.search_degraded,
                 "gate_scores": self.gate_scores,
                 "retrieved_count": len(self.retrieved),

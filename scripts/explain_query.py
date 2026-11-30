@@ -12,12 +12,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.chat.models import eligible_models
-from app.chat.pii import mask_pii
 from app.chat.retrieval import (
     ChatPlan,
-    _entity_chunk,
-    _entity_link,
-    _field_for_intent,
     _match_entity,
     prepare_chat_plan,
 )
@@ -26,7 +22,7 @@ from app.content.snapshot import ContentSnapshot, load_active_snapshot
 from app.db.session import create_database_engine
 from app.embeddings.client import BgeEmbeddingClient
 from app.search.hybrid import InMemoryHybridSearch
-from app.search.intent import INTENT_PATTERNS, detect_intents
+from app.search.intent import SmallTalkKind, match_smalltalk
 from fastapi import FastAPI, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,11 +60,10 @@ def build_request(settings: Settings, snapshot: ContentSnapshot | None) -> tuple
     application = FastAPI()
     application.state.settings = settings
     application.state.active_snapshot = snapshot
+    application.state.skip_intent_classifier = True
     application.state.query_embedding_cache = OrderedDict()
     application.state.embedding_client = (
-        BgeEmbeddingClient(settings, max_attempts=1)
-        if settings.zit_api_key is not None
-        else None
+        BgeEmbeddingClient(settings, max_attempts=1) if settings.zit_api_key is not None else None
     )
     scope: dict[str, Any] = {
         "type": "http",
@@ -89,116 +84,23 @@ def build_request(settings: Settings, snapshot: ContentSnapshot | None) -> tuple
 
 def explain_fast_paths(
     plan: ChatPlan,
-    settings: Settings,
-    intents: frozenset[str],
-    entity: tuple[str, str] | None,
+    smalltalk: SmallTalkKind | None,
     snapshot: ContentSnapshot | None,
 ) -> list[str]:
-    if "injection" in intents:
-        return ["All fast paths: not reached; the injection refusal branch returned first."]
+    if smalltalk is not None:
+        return [f"Whole-message {smalltalk} gate matched; Cohere and search were not called."]
     if snapshot is None:
-        return ["All fast paths: not reached; the missing-snapshot branch returned first."]
-
-    explanations: list[str] = []
-    returned = False
-
-    def check(
-        name: str,
-        enabled: bool,
-        intent: str,
-        condition: bool,
-        missing: str,
-    ) -> None:
-        nonlocal returned
-        if returned:
-            explanations.append(f"{name}: not reached; an earlier fast path returned.")
-        elif not enabled:
-            explanations.append(f"{name}: disabled by its FAST flag.")
-        elif intent not in intents:
-            explanations.append(f"{name}: intent rule did not match ({intent}).")
-        elif not condition:
-            explanations.append(f"{name}: intent matched, but {missing}.")
-        else:
-            explanations.append(f"{name}: matched; selected path '{plan.path}'.")
-            returned = True
-
-    check("greeting", settings.fast_greeting, "greeting", True, "")
-    check("thanks/bye", settings.fast_thanks_bye, "thanks_bye", True, "")
-    check(
-        "contact",
-        settings.fast_contact,
-        "contact",
-        True,
-        "",
-    )
-
-    apply_condition = False
-    apply_missing = "no course entity was matched"
-    if entity is not None and snapshot is not None:
-        apply_condition = _entity_link(snapshot, entity[0], "apply") is not None
-        apply_missing = "the matched course has no approved apply link"
-    check(
-        "apply",
-        settings.fast_apply,
-        "apply",
-        apply_condition or entity is None,
-        apply_missing,
-    )
-    if explanations[-1].startswith("apply: matched"):
-        if entity is None:
-            explanations[-1] = (
-                "apply: intent matched without a course entity; "
-                "returned path 'clarify'."
-            )
-        elif plan.path != "apply":
-            explanations[-1] = (
-                "apply: matched, but no approved apply link was available; code continued."
-            )
-            returned = False
-
-    field_intent = _field_for_intent(intents)
-    field_rule = next(
-        (
-            intent
-            for intent in ("fee", "duration", "requirements", "scholarship")
-            if intent in intents
-        ),
-        None,
-    )
-    field_available = False
-    field_missing = "no course entity was matched"
-    if entity is not None:
-        field_missing = "no supported field intent was matched"
-    if entity is not None and field_intent is not None and snapshot is not None:
-        chunk = _entity_chunk(snapshot, entity[0], field_intent)
-        value = chunk.metadata.get(field_intent) if chunk is not None else None
-        field_available = isinstance(value, str) and bool(value.strip())
-        field_missing = f"the entity has no usable '{field_intent}' field"
-    check(
-        "field lookup",
-        settings.fast_field,
-        field_rule or "fee/duration/requirements/scholarship",
-        field_available,
-        field_missing,
-    )
-    check(
-        "category/list",
-        settings.fast_category,
-        "list_courses",
-        True,
-        "",
-    )
-    if returned:
-        explanations.append("FAQ direct: not reached; an earlier fast path returned.")
-    elif not settings.fast_faq:
-        explanations.append("FAQ direct: disabled by its FAST flag.")
-    elif plan.path == "faq_direct":
-        explanations.append("FAQ direct: top gated search result is an FAQ; returned that text.")
-    elif plan.path == "not_sure":
-        explanations.append("FAQ direct: not reached; search did not pass the relevance gate.")
-    else:
-        explanations.append("FAQ direct: search passed, but the top result is not an FAQ.")
-    return explanations
+        return ["The missing-snapshot branch returned before search."]
+    if plan.path in {"contact", "apply", "field_lookup"}:
+        return [f"Cohere selected a confident fast path: '{plan.path}'."]
+    if plan.path == "faq_direct":
+        return ["Search selected the top gated FAQ result."]
+    if plan.path == "not_sure":
+        return ["Search did not pass the relevance gate."]
+    return [
+        "Cohere scoring is intentionally skipped by this diagnostic script; "
+        "the production fast-path decision is not simulated."
+    ]
 
 
 async def explain_one(
@@ -207,10 +109,9 @@ async def explain_one(
     snapshot: ContentSnapshot | None,
     message: str,
 ) -> Result:
-    masked, found_pii = mask_pii(message)
-    intents = detect_intents(masked)
-    entity = _match_entity(masked, snapshot) if snapshot is not None else None
-    plan = await prepare_chat_plan(request, masked, snapshot)
+    smalltalk = match_smalltalk(message)
+    entity = _match_entity(message, snapshot) if snapshot is not None else None
+    plan = await prepare_chat_plan(request, message, snapshot)
     search_ran = "vector" in plan.confidence or "bm25" in plan.confidence
 
     hits: list[dict[str, object]] = []
@@ -218,7 +119,7 @@ async def explain_one(
     query_vector: tuple[float, ...] | None = None
     embedding_mode = "not searched"
     if search_ran and snapshot is not None:
-        cache_key = hashlib.sha256(masked.encode("utf-8")).hexdigest()
+        cache_key = hashlib.sha256(message.encode("utf-8")).hexdigest()
         cached_embedding = request.app.state.query_embedding_cache.get(cache_key)
         query_vector = cached_embedding[1] if cached_embedding is not None else None
         if query_vector is not None:
@@ -229,7 +130,7 @@ async def explain_one(
             embedding_mode = "BM25 only; the embedding service returned no vector"
         search_hits, gate = InMemoryHybridSearch(snapshot).retrieve(
             query_vector,
-            masked,
+            message,
             limit=8,
         )
         chunks = {chunk.chunk_key: chunk for chunk in snapshot.chunks}
@@ -245,19 +146,12 @@ async def explain_one(
             for hit in search_hits[:5]
         ]
 
-    bm25_threshold = (
-        settings.gate_bm25_min_degraded
-        if plan.degraded
-        else settings.gate_bm25_min
-    )
+    bm25_threshold = settings.gate_bm25_min_degraded if plan.degraded else settings.gate_bm25_min
     gate_passed: bool | None = None
     if gate is not None:
         best_vector = float(gate["best_vector"])
         best_bm25 = float(gate["best_bm25"])
-        gate_passed = not (
-            best_vector < settings.gate_vector_min
-            and best_bm25 < bm25_threshold
-        )
+        gate_passed = not (best_vector < settings.gate_vector_min and best_bm25 < bm25_threshold)
 
     if plan.answer is not None:
         answer_source = "fixed backend reply"
@@ -279,24 +173,25 @@ async def explain_one(
             answer_source = "capacity fallback would be returned; this script never calls a model"
             final_answer = "Please contact ZIT Admissions for help with this question."
 
-    rules = {
-        intent: INTENT_PATTERNS[intent].pattern
-        for intent in sorted(intents)
-    }
     return {
         "message": message,
-        "masked_text": masked,
-        "pii_types_masked": found_pii,
-        "intents": sorted(intents),
-        "matched_intent_rules": rules,
+        "intents": list(plan.intent),
+        "smalltalk_gate": {
+            "matched": smalltalk is not None,
+            "category": smalltalk,
+        },
+        "intent_gate": {
+            "simulated": False,
+            "note": "The diagnostic script does not call Cohere or spend quota.",
+        },
         "entity_match": (
             {"key": entity[0], "display_name": entity[1]} if entity is not None else None
         ),
         "pre_fast_path_checks": [
-            f"injection refusal: {'matched' if 'injection' in intents else 'not matched'}",
+            "rewriter and injection check: not simulated by this script",
             f"active snapshot: {'loaded' if snapshot is not None else 'missing'}",
         ],
-        "fast_path_checks": explain_fast_paths(plan, settings, intents, entity, snapshot),
+        "fast_path_checks": explain_fast_paths(plan, smalltalk, snapshot),
         "search": {
             "ran": search_ran,
             "degraded": plan.degraded if search_ran else None,
@@ -319,11 +214,9 @@ async def explain_one(
 
 def print_result(result: Result) -> None:
     print(f"Message: {result['message']}")
-    print(f"Masked text: {result['masked_text']}")
-    print(f"PII types masked: {result['pii_types_masked'] or 'none'}")
     print(f"Intents: {result['intents'] or 'none'}")
-    for intent, rule in result["matched_intent_rules"].items():
-        print(f"  Rule for {intent}: {rule}")
+    print(f"Whole-message small-talk gate: {result['smalltalk_gate']}")
+    print(f"Intent gate: {result['intent_gate']}")
     print("Pre-fast-path checks:")
     for check_line in result["pre_fast_path_checks"]:
         print(f"  - {check_line}")
@@ -352,8 +245,7 @@ async def run(args: argparse.Namespace) -> int:
     try:
         messages = CASE_STUDY_MESSAGES if args.case_study else (args.query,)
         results: list[Result] = [
-            await explain_one(request, settings, snapshot, message)
-            for message in messages
+            await explain_one(request, settings, snapshot, message) for message in messages
         ]
         if args.json:
             print(json.dumps(results if args.case_study else results[0], indent=2))

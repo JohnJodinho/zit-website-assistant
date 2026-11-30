@@ -83,6 +83,12 @@ Events:
 | `error` | `{"code":"partial_generation_failed"}` | The answer is incomplete. Output-limit truncation uses `generation_truncated`; validation can also emit `{"code":"answer_validation_failed"}`. |
 | `done` | `{"finish":"stop","actions":[],"degraded":false}` | Normal stream end. `degraded` is true for fallback or error cases. |
 
+
+Intent routing occurs after input rewriting and the injection check. Complete
+greeting, thanks, and goodbye messages receive a random reply without intent
+scoring or search. Other messages are scored by Cohere. Only a clear contact,
+apply, fee, duration, or requirements intent can use a fast path; uncertain,
+unsupported, or provider-failure cases continue to search.
 During retrieval, zero or more `ping` events may arrive before `meta`. Once
 retrieval completes, `meta` arrives before answer text. Then `delta` events
 arrive, followed by `done`. A capacity fallback may send a second `meta` before

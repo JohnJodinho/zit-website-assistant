@@ -27,6 +27,23 @@ class Settings(BaseSettings):
     embedding_model: Literal["bge-base-768-v1"] = "bge-base-768-v1"
     embedding_dimensions: int = 768
     embedding_timeout_seconds: float = 100.0
+    cohere_api_key: SecretStr | None = None
+    cohere_api_base_url: str = "https://api.cohere.com"
+    cohere_rerank_model: str = "rerank-v5.0-fast"
+    cohere_timeout_seconds: float = 8.0
+    cohere_intent_method: Literal[
+        "threshold_only",
+        "top_ranked",
+        "threshold_margin_other",
+    ] = "threshold_margin_other"
+    cohere_intent_thresholds: dict[str, float] = {
+        "contact": 0.24206406,
+        "apply": 0.07748929,
+        "fee": 0.098220356,
+        "duration": 0.025803376,
+        "requirements": 0.085634165,
+    }
+    cohere_intent_min_margin: float = 0.017374639
     db_pool_size: int = 8
     writer_queue_max: int = 5000
     writer_batch_rows: int = 100
@@ -78,12 +95,6 @@ class Settings(BaseSettings):
     rollout_percent: int = 0
     kill_switch: bool = False
     maintenance_message: str = "ZIT assistant is temporarily unavailable."
-    fast_greeting: bool = True
-    fast_thanks_bye: bool = True
-    fast_contact: bool = True
-    fast_apply: bool = True
-    fast_field: bool = True
-    fast_category: bool = True
     fast_faq: bool = True
 
     @model_validator(mode="after")
@@ -92,6 +103,7 @@ class Settings(BaseSettings):
         self._validate_resource_settings()
         self._validate_admin_docs_settings()
         self._validate_embedding_settings()
+        self._validate_cohere_settings()
         self._validate_origins()
         self._validate_ip_allowlist()
         return self
@@ -178,6 +190,29 @@ class Settings(BaseSettings):
             raise ValueError("EMBEDDING_API_BASE_URL must not include a path or query")
         if self.embedding_timeout_seconds <= 0:
             raise ValueError("EMBEDDING_TIMEOUT_SECONDS must be positive")
+
+    def _validate_cohere_settings(self) -> None:
+        parts = urlsplit(self.cohere_api_base_url)
+        dev_local_http = (
+            self.env == "dev" and parts.scheme == "http" and self._is_local_origin(parts.hostname)
+        )
+        if parts.scheme != "https" and not dev_local_http:
+            raise ValueError("COHERE_API_BASE_URL must use HTTPS")
+        if not parts.netloc or parts.username or parts.password:
+            raise ValueError("COHERE_API_BASE_URL must be an origin without credentials")
+        if parts.path not in {"", "/"} or parts.query or parts.fragment:
+            raise ValueError("COHERE_API_BASE_URL must not include a path or query")
+        if self.cohere_timeout_seconds <= 0:
+            raise ValueError("COHERE_TIMEOUT_SECONDS must be positive")
+        if not self.cohere_rerank_model.strip():
+            raise ValueError("COHERE_RERANK_MODEL must not be empty")
+        if not 0 <= self.cohere_intent_min_margin <= 1:
+            raise ValueError("COHERE_INTENT_MIN_MARGIN must be between 0 and 1")
+        required_labels = {"contact", "apply", "fee", "duration", "requirements"}
+        if not required_labels.issubset(self.cohere_intent_thresholds):
+            raise ValueError("COHERE_INTENT_THRESHOLDS must include every fast-path intent")
+        if any(not 0 <= value <= 1 for value in self.cohere_intent_thresholds.values()):
+            raise ValueError("COHERE_INTENT_THRESHOLDS values must be between 0 and 1")
 
     @property
     def allowed_widget_origins(self) -> tuple[str, ...]:
