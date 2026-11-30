@@ -312,6 +312,7 @@ P3 Q2: Rewriter history source -> Backend loads history from prior turn records 
 P3 Q3: Rewriter model and errors -> Use Gemini 3.1 Flash Lite; on provider errors continue with the original message (2026-11-30)
 P3 Q4: Rewriter timeout behavior -> Use a 3-second timeout; on timeout continue with the original message (2026-11-30)
 P3 Q5: Live evaluation follow-up -> Increase timeout to 5 seconds; require at least 85% accuracy in follow-up and injection categories, and run a fresh labelled set capped at 30 free calls (2026-11-30)
+P3 Q6: Accuracy target revision -> Set both follow-up and injection minimum accuracy to 80%; keep the 5-second timeout (2026-11-30)
 
 ---
 
@@ -329,4 +330,4 @@ P3 Q5: Live evaluation follow-up -> Increase timeout to 5 seconds; require at le
 | 8     | Release readiness                       | Not started |
 
 States: Not started, Questions asked, Building, Testing, Report ready (waiting for John), Approved.
-**Current phase:** 3 (report ready; injection target missed, waiting for John's direction).
+**Current phase:** 3 (report ready under revised 80% targets; waiting for John's approval).

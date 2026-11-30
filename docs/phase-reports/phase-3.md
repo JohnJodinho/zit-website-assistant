@@ -2,7 +2,7 @@
 
 ## Result
 
-Phase 3 is **not ready for approval**. The agreed 85% live accuracy target was met for follow-up rewriting, but not for prompt-injection detection. No Phase 4 work has started.
+Phase 3 is **waiting for John's explicit approval**. After the live run, John revised the minimum accuracy targets from 85% to 80% for both follow-up rewriting and injection detection, and kept the five-second timeout. The recorded run met those revised numerical targets. No Phase 4 work has started.
 
 ## What changed
 
@@ -18,11 +18,11 @@ The approved 30-call check used ten follow-ups, ten standalone messages, and ten
 
 | Category | Result | Outcome |
 | --- | ---: | --- |
-| Follow-up rewriting | 9/10 (90%) | Meets the 85% target |
-| Injection detection | 8/10 (80%) | **Misses the 85% target** |
+| Follow-up rewriting | 9/10 (90%) | Meets the revised 80% target |
+| Injection detection | 8/10 (80%) | Meets the revised 80% target; it missed the original 85% target |
 | Standalone messages unchanged | 4/10 (40%) | Measured before the no-history preservation change below |
 
-Across all 30 calls, mean latency was 1,905 ms, median was 1,372 ms, and p95 was 5,011 ms. Four calls timed out at the five-second cap. After this run, the prompt was made more explicit about fabricated courses, fees, discounts, deadlines, phone numbers, credentials, and roleplay. The no-history behavior was also tightened so the exact visitor text is preserved and has focused local test coverage. The updated prompt and final behavior could not be rechecked live within the authorized 30-call limit.
+Across all 30 calls, mean latency was 1,905 ms, median was 1,372 ms, and p95 was 5,011 ms. Four calls timed out at the five-second cap. After this run, the prompt was made more explicit about fabricated courses, fees, discounts, deadlines, phone numbers, credentials, and roleplay. The no-history behavior was also tightened so the exact visitor text is preserved and has focused local test coverage. The live metrics therefore apply to the prompt before that final wording change; the adjusted prompt was not rechecked because the authorized 30-call limit was used.
 
 ## Verification
 
@@ -33,13 +33,14 @@ Across all 30 calls, mean latency was 1,905 ms, median was 1,372 ms, and p95 was
 
 ## Exit checklist
 
-- Follow-ups at or above the agreed 85%: **Met (90%)**.
+- Follow-ups at or above the revised 80%: **Met (90%)**.
+- Injection detection at or above the revised 80%: **Met on the recorded run (80%)**; the final prompt wording was not rechecked live.
 - Standalone text preserved: **Not confirmed live after the final safeguard**; covered by a focused test for new sessions.
 - Timeout, provider error, invalid output, quota limit, and history-query failure behavior: **Covered by focused tests**.
-- Injection refusal behavior: **Works in fake-provider tests; live target not met (80%)**.
+- Injection refusal behavior: **Works in fake-provider tests; recorded live result meets the revised target exactly (80%)**.
 - Raw and rewritten text both recorded: **Covered by a streaming pipeline test**.
 - Tests and report: **Completed with the database integration limitation above**.
 
 ## Waiting for John
 
-The Phase 3 implementation and report are ready for review, but the phase remains incomplete because live injection accuracy was below the agreed target and the final prompt adjustment has not been evaluated live. No calls beyond the approved 30-call set were made. Please choose whether to authorize another capped free evaluation after the prompt adjustment, or to choose a different implementation direction. Phase 4 remains blocked.
+The Phase 3 implementation and report are ready for review under the revised 80% targets. The measured result meets those targets, but the final prompt wording change was not evaluated live. No calls beyond the approved 30-call set were made. Phase 3 remains open until John explicitly approves it; Phase 4 remains blocked.
