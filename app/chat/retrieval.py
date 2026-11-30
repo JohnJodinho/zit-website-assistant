@@ -40,11 +40,17 @@ async def prepare_chat_plan(
     request: Request,
     question: str,
     snapshot: ContentSnapshot | None,
+    *,
+    injection_detected: bool = False,
 ) -> ChatPlan:
     settings: Settings = request.app.state.settings
+    if injection_detected:
+        return _direct_plan(
+            "refusal",
+            _INJECTION_REFUSAL,
+            frozenset({"injection"}),
+        )
     intents = detect_intents(question)
-    if "injection" in intents:
-        return _direct_plan("refusal", _INJECTION_REFUSAL, intents)
     if snapshot is None:
         return _direct_plan("not_sure", _NOT_SURE, intents, degraded=True)
 

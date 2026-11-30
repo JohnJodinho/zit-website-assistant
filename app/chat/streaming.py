@@ -16,15 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.chat.answer import answer_is_grounded
 from app.chat.cache import AnswerCache
 from app.chat.generation import AttemptFailure, Generation, begin_generation
-from app.chat.providers import ProviderError, ProviderUpdate, Usage
+from app.chat.llm_telemetry import llm_call as _llm_call
+from app.chat.llm_telemetry import persist_llm_calls as _persist_llm_calls
+from app.chat.providers import ProviderError, ProviderUpdate
 from app.chat.quota import QuotaManager
 from app.chat.retrieval import ChatPlan, prepare_chat_plan
+from app.chat.rewriter import rewrite_turn
 from app.chat.runtime import get_providers
 from app.chat.turn_record import TurnRecord
 from app.config import Settings
 from app.content.snapshot import ContentSnapshot
-from app.db.models import LLMCall, SessionRecord
-from app.obs.logging import get_logger
+from app.db.models import SessionRecord
 
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 _CAPACITY_ANSWER = "Please contact ZIT Admissions for help with this question."
@@ -39,7 +41,29 @@ async def stream_chat(
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     settings: Settings = request.app.state.settings
     snapshot: ContentSnapshot | None = request.app.state.active_snapshot
-    plan_task = asyncio.create_task(prepare_chat_plan(request, question, snapshot))
+    rewrite_task = asyncio.create_task(
+        rewrite_turn(request, session, session_record.id, question, trace_id, snapshot)
+    )
+    try:
+        async for _ in _wait_with_pings(request, rewrite_task):
+            yield "ping", {}
+        rewritten = rewrite_task.result()
+    except ClientDisconnected:
+        await _update_session(session, session_record)
+        return
+    except asyncio.CancelledError:
+        await _cancel_task(rewrite_task)
+        await _update_session(session, session_record)
+        raise
+
+    plan_task = asyncio.create_task(
+        prepare_chat_plan(
+            request,
+            rewritten.message,
+            snapshot,
+            injection_detected=rewritten.injection_detected,
+        )
+    )
     try:
         async for _ in _wait_with_pings(request, plan_task):
             yield "ping", {}
@@ -58,7 +82,7 @@ async def stream_chat(
     cached = None
     if plan.answer is None and snapshot is not None:
         cached = cache.get(
-            question,
+            rewritten.message,
             snapshot.release_id,
         )
         if cached is not None and not answer_is_grounded(cached.answer, plan.hits, plan.links):
@@ -182,7 +206,7 @@ async def stream_chat(
             else:
                 if snapshot is not None:
                     cache.put(
-                        question,
+                        rewritten.message,
                         full_answer,
                         snapshot.release_id,
                         settings.session_cache_seconds,
@@ -417,58 +441,6 @@ async def _record_generation(
         generation.finish_reason,
     )
     await _persist_llm_calls(request, [record])
-
-
-def _llm_call(
-    trace_id: UUID,
-    provider: str,
-    model: str,
-    tier: int,
-    started_at: datetime,
-    duration_ms: int,
-    status: str,
-    error_class: str | None,
-    status_code: int | None,
-    ttfw_ms: int | None,
-    usage: Usage | None,
-    estimated_input_tokens: int,
-    reserved_tokens: int,
-    max_output_tokens: int,
-    finish_reason: str | None,
-) -> LLMCall:
-    return LLMCall(
-        trace_id=trace_id,
-        provider=provider,
-        model=model,
-        tier=tier,
-        started_at=started_at,
-        duration_ms=duration_ms,
-        status=status,
-        error_class=error_class,
-        http_status=status_code,
-        ttfw_ms=ttfw_ms,
-        tokens_in=usage.tokens_in if usage else None,
-        tokens_out=usage.tokens_out if usage else None,
-        est_tokens_in=estimated_input_tokens,
-        reserved_out=max(0, reserved_tokens - estimated_input_tokens),
-        max_output_tokens=max_output_tokens,
-        finish_reason=finish_reason,
-    )
-
-
-async def _persist_llm_calls(request: Request, records: list[LLMCall]) -> None:
-    session_factory = getattr(request.app.state, "session_factory", None)
-    if not records or session_factory is None:
-        return
-    try:
-        async with session_factory() as session:
-            session.add_all(records)
-            await session.commit()
-    except SQLAlchemyError as exc:
-        get_logger("chat.telemetry", request.app.state.settings).error(
-            "llm_call_persist_failed",
-            error_type=type(exc).__name__,
-        )
 
 
 async def _update_session(session: AsyncSession, record: SessionRecord) -> None:

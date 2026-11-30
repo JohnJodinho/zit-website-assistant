@@ -307,6 +307,11 @@ P2 Q6: Browser history limits -> Keep 10 message entries and 6,000 total charact
 P2 Q7: Privacy notice wording and placement -> Approve proposed copy; show on first use and keep a reminder by the composer (2026-11-29)
 P2 Q8: History overflow behavior -> Use a rolling window: remove oldest whole messages to retain the newest within both limits; oversized single messages are not saved for reopening (2026-11-29)
 P2 Q9: Turnstile launch requirement -> Require Turnstile before public launch (2026-11-29)
+P3 Q1: Rewriter history window -> Use the last 2 completed turns (up to 4 messages) (2026-11-30)
+P3 Q2: Rewriter history source -> Backend loads history from prior turn records for the same session (2026-11-30)
+P3 Q3: Rewriter model and errors -> Use Gemini 3.1 Flash Lite; on provider errors continue with the original message (2026-11-30)
+P3 Q4: Rewriter timeout behavior -> Use a 3-second timeout; on timeout continue with the original message (2026-11-30)
+P3 Q5: Live evaluation follow-up -> Increase timeout to 5 seconds; require at least 85% accuracy in follow-up and injection categories, and run a fresh labelled set capped at 30 free calls (2026-11-30)
 
 ---
 
@@ -315,8 +320,8 @@ P2 Q9: Turnstile launch requirement -> Require Turnstile before public launch (2
 | Phase | Name                                    | State       |
 | ----- | --------------------------------------- | ----------- |
 | 1     | Eyes first: request and turn records    | Approved |
-| 2     | Input safety and sessions in the widget | Report ready (waiting for John) |
-| 3     | Conversation memory and the rewriter    | Not started |
+| 2     | Input safety and sessions in the widget | Approved |
+| 3     | Conversation memory and the rewriter    | Report ready (waiting for John) |
 | 4     | The two gates and intent classification | Not started |
 | 5     | Search, fallbacks and contact details   | Not started |
 | 6     | Answer generation and streaming         | Not started |
@@ -324,4 +329,4 @@ P2 Q9: Turnstile launch requirement -> Require Turnstile before public launch (2
 | 8     | Release readiness                       | Not started |
 
 States: Not started, Questions asked, Building, Testing, Report ready (waiting for John), Approved.
-**Current phase:** 2 (report ready; waiting for John's approval).
+**Current phase:** 3 (report ready; injection target missed, waiting for John's direction).

@@ -13,6 +13,7 @@ from app.chat.generation import MAX_OUTPUT_TOKENS, AttemptFailure
 from app.chat.providers import ProviderUpdate, Usage
 from app.chat.quota import QuotaManager
 from app.chat.retrieval import ChatPlan
+from app.chat.rewriter import RewriteResult
 from app.chat.streaming import (
     ClientDisconnected,
     _emit_complete_sentences,
@@ -161,7 +162,7 @@ async def test_output_limit_is_reported_as_incomplete_and_saved_to_trace(
         async def commit(self) -> None:
             return None
 
-    async def prepare_plan(*_: object) -> ChatPlan:
+    async def prepare_plan(*_: object, **__: object) -> ChatPlan:
         return ChatPlan(
             path="retrieval",
             intent=("courses",),
@@ -195,7 +196,7 @@ async def test_output_limit_is_reported_as_incomplete_and_saved_to_trace(
         ),
         is_disconnected=lambda: asyncio.sleep(0, result=False),
     )
-    session_record = SimpleNamespace(turn_count=0, last_seen_at=None)
+    session_record = SimpleNamespace(id=UUID(int=2), turn_count=0, last_seen_at=None)
 
     events = [
         event
@@ -265,7 +266,7 @@ async def test_fallback_and_model_failure_answers_are_recorded(
         confidence={},
     )
 
-    async def prepare_plan(*_: object) -> ChatPlan:
+    async def prepare_plan(*_: object, **__: object) -> ChatPlan:
         return plan
 
     async def fail_generation(*_: object) -> tuple[None, list[AttemptFailure]]:
@@ -297,7 +298,7 @@ async def test_fallback_and_model_failure_answers_are_recorded(
         async for event in stream_chat(
             request,
             SimpleNamespace(commit=lambda: asyncio.sleep(0)),
-            SimpleNamespace(turn_count=0, last_seen_at=None),
+            SimpleNamespace(id=UUID(int=22), turn_count=0, last_seen_at=None),
             "question",
             record.trace_id,
         )
@@ -313,3 +314,79 @@ async def test_fallback_and_model_failure_answers_are_recorded(
         assert record.stages["generation"]["error_class"] == "ProviderError"
         assert record.stages["generation"]["latency_ms"] == 12
         assert record.stages["generation_attempts"]["attempts"][0]["status"] == "failed"
+
+
+async def test_rewritten_message_drives_planning_but_turn_retains_raw_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    record = TurnRecord(UUID(int=30), UUID(int=31), "And how long is it?")
+    plan = ChatPlan(
+        path="not_sure",
+        intent=(),
+        answer="I'm not sure based on the information available.",
+        prompt=None,
+        links=(),
+        hits=(),
+        degraded=True,
+        confidence={},
+    )
+    seen: dict[str, object] = {}
+
+    async def rewrite(*_: object) -> RewriteResult:
+        return RewriteResult(
+            "What is the duration of Data Analysis?",
+            False,
+            "complete",
+            2,
+        )
+
+    async def prepare_plan(
+        _: object,
+        question: str,
+        __: object,
+        *,
+        injection_detected: bool,
+    ) -> ChatPlan:
+        seen["question"] = question
+        seen["injection_detected"] = injection_detected
+        return plan
+
+    class FakeSession:
+        async def commit(self) -> None:
+            return None
+
+    monkeypatch.setattr("app.chat.rewriter.rewrite_message", rewrite)
+    monkeypatch.setattr("app.chat.streaming.prepare_chat_plan", prepare_plan)
+    monkeypatch.setattr("app.chat.streaming.get_providers", lambda _: {})
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                settings=Settings(_env_file=None),
+                active_snapshot=None,
+                answer_cache=AnswerCache(),
+                quota_manager=QuotaManager(),
+                session_factory=None,
+            )
+        ),
+        state=SimpleNamespace(turn_record=record),
+        is_disconnected=lambda: asyncio.sleep(0, result=False),
+    )
+    events = [
+        event
+        async for event in stream_chat(
+            request,
+            FakeSession(),
+            SimpleNamespace(id=UUID(int=31), turn_count=0, last_seen_at=None),
+            record.raw_message,
+            record.trace_id,
+        )
+    ]
+
+    assert seen == {
+        "question": "What is the duration of Data Analysis?",
+        "injection_detected": False,
+    }
+    assert record.raw_message == "And how long is it?"
+    assert record.rewritten_message == "What is the duration of Data Analysis?"
+    assert ("delta", {"t": plan.answer}) in events

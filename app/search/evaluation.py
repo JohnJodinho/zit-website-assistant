@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.content.snapshot import ContentSnapshot
 from app.db.models import EvaluationCase
 from app.search.hybrid import InMemoryHybridSearch
-from app.search.intent import detect_intents
 
 
 def _chunk_link_keys(metadata: dict[str, object]) -> list[str]:
@@ -71,11 +70,20 @@ class Evaluator:
             )
             best_bm25 = float(best_bm25_value) if isinstance(best_bm25_value, int | float) else 0.0
 
-            if "off_topic" in tags or "injection" in tags:
+            if "injection" in tags and "off_topic" not in tags:
+                details.append(
+                    {
+                        "question": case.question,
+                        "kind": "injection",
+                        "evaluated": False,
+                        "evaluation": "model-based rewriter check",
+                    }
+                )
+                continue
+
+            if "off_topic" in tags:
                 off_topic += 1
-                refused = (
-                    "injection" in tags and "injection" in detect_intents(case.question)
-                ) or (best_vector < vector_min and best_bm25 < bm25_min)
+                refused = best_vector < vector_min and best_bm25 < bm25_min
                 if refused:
                     refused_off_topic += 1
                 details.append(
