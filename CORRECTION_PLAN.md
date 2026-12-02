@@ -322,6 +322,7 @@ P4 Q5: Cohere budget warning and stop -> Warn at 80% of the monthly allowance an
 P4 Q6: Compatible rerank API shape -> Keep the Cohere v2 rerank request and response shape; only environment settings change (2026-11-30)
 P4 Q7: Monthly usage counter persistence -> Use a shared persistent counter that coordinates processes and survives restarts (2026-11-30)
 P4 Evaluation: Held-out Cohere routing -> Select threshold plus margin plus other labels: each candidate had 1 wrong fast path, so prefer the cautious gate; selected method has 3 correct fast paths and 5 missed on 25 held-out cases; top-label accuracy was 92%. Thresholds: contact 0.24206406, apply 0.07748929, fee 0.098220356, duration 0.025803376, requirements 0.085634165; minimum margin 0.017374639 (2026-11-30)
+P4 Approval -> Approved; proceed to Phase 5 (2026-12-02)
 
 ---
 
@@ -332,11 +333,11 @@ P4 Evaluation: Held-out Cohere routing -> Select threshold plus margin plus othe
 | 1     | Eyes first: request and turn records    | Approved |
 | 2     | Input safety and sessions in the widget | Approved |
 | 3     | Conversation memory and the rewriter    | Approved |
-| 4     | The two gates and intent classification | Report ready (waiting for John) |
-| 5     | Search, fallbacks and contact details   | Not started |
+| 4     | The two gates and intent classification | Approved |
+| 5     | Search, fallbacks and contact details   | Questions asked |
 | 6     | Answer generation and streaming         | Not started |
 | 7     | Widget experience fixes                 | Not started |
 | 8     | Release readiness                       | Not started |
 
 States: Not started, Questions asked, Building, Testing, Report ready (waiting for John), Approved.
-**Current phase:** 4 (report ready; waiting for John's approval).
+**Current phase:** 5 (questions asked; waiting for John's answers).
