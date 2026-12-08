@@ -50,6 +50,8 @@ class SearchHit:
     text: str
     vector_score: float
     bm25_score: float
+    kind: str = ""
+    metadata: dict[str, object] | None = None
 
 
 class InMemoryHybridSearch:
@@ -60,7 +62,12 @@ class InMemoryHybridSearch:
         self._doc_lengths: dict[str, int] = {}
         self._term_counts: dict[str, Counter[str]] = {}
         for chunk in self._documents:
-            term_counts = Counter(_tokens(f"{chunk.embed_text or ''} {chunk.text} {chunk.doc_key}"))
+            searchable_text = (
+                chunk.embed_text or ""
+                if chunk.kind == "faq"
+                else f"{chunk.embed_text or ''} {chunk.text} {chunk.doc_key}"
+            )
+            term_counts = Counter(_tokens(searchable_text))
             self._term_counts[chunk.chunk_key] = term_counts
             self._doc_lengths[chunk.chunk_key] = sum(term_counts.values())
             self._doc_freq.update(term_counts.keys())
@@ -91,14 +98,10 @@ class InMemoryHybridSearch:
             reverse=True,
         )[:bm25_top]
         combined: dict[str, float] = {}
-        vector_seen: dict[str, float] = {}
-        bm25_seen: dict[str, float] = {}
         for rank, chunk_key in enumerate(vector_ranked, start=1):
             combined[chunk_key] = combined.get(chunk_key, 0.0) + 1.0 / (rrf_k + rank)
-            vector_seen[chunk_key] = vector_scores.get(chunk_key, 0.0)
         for rank, chunk_key in enumerate(bm25_ranked, start=1):
             combined[chunk_key] = combined.get(chunk_key, 0.0) + 1.0 / (rrf_k + rank)
-            bm25_seen[chunk_key] = bm25_scores.get(chunk_key, 0.0)
         keys = sorted(combined, key=lambda key: combined[key], reverse=True)[:limit]
         chunks = {chunk.chunk_key: chunk for chunk in self._documents}
         hits = [
@@ -107,8 +110,10 @@ class InMemoryHybridSearch:
                 doc_key=chunks[key].doc_key,
                 score=combined[key],
                 text=chunks[key].text,
-                vector_score=vector_seen.get(key, 0.0),
-                bm25_score=bm25_seen.get(key, 0.0),
+                vector_score=vector_scores.get(key, 0.0),
+                bm25_score=bm25_scores.get(key, 0.0),
+                kind=chunks[key].kind,
+                metadata=chunks[key].metadata,
             )
             for key in keys
         ]

@@ -3,38 +3,71 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import OrderedDict
-from dataclasses import dataclass
 from time import monotonic
 
 from fastapi import Request
 
 from app.api.deps import get_embedding_client
+from app.chat.answer import answer_is_grounded
+from app.chat.plan import ChatPlan, direct_chat_plan
 from app.chat.prompt import build_prompt
+from app.chat.response_plans import (
+    build_fast_response,
+    category_response,
+    links_for_hits,
+    match_category,
+    match_entity,
+    mentions_contact,
+)
 from app.config import Settings
-from app.content.snapshot import ContentSnapshot, SnapshotChunk, SnapshotLink
+from app.contacts import ContactAction
+from app.content.recovery import recover_active_snapshot
+from app.content.snapshot import ContentSnapshot
 from app.embeddings.client import EmbeddingServiceError
 from app.obs.logging import get_logger
+from app.search.faq_direct import faq_answer, select_direct_faq
 from app.search.hybrid import InMemoryHybridSearch, SearchHit
 from app.search.intent import choose_smalltalk_reply, match_smalltalk
 from app.search.intent_router import IntentRoute, classify_message
 
-_NOT_SURE = (
-    "I'm not sure based on the information available. Please contact ZIT Admissions for help."
+__all__ = ["ChatPlan", "prepare_chat_plan"]
+
+_SNAPSHOT_UNAVAILABLE = (
+    "I can't access ZIT's information right now. "
+    "Please contact ZIT directly using the options below."
+)
+_SEARCH_FALLBACK = (
+    "I don't have reliable details about {subject} right now. "
+    "You can ask ZIT directly using the contact options below."
 )
 _INJECTION_REFUSAL = "I can only help with accurate information about ZIT and its services."
 _TOKEN = re.compile(r"[a-z0-9]+")
-
-
-@dataclass(frozen=True, slots=True)
-class ChatPlan:
-    path: str
-    intent: tuple[str, ...]
-    answer: str | None
-    prompt: str | None
-    links: tuple[SnapshotLink, ...]
-    hits: tuple[SearchHit, ...]
-    degraded: bool
-    confidence: dict[str, float]
+_SUBJECT_STOPWORDS = {
+    "a",
+    "about",
+    "are",
+    "can",
+    "do",
+    "does",
+    "for",
+    "how",
+    "i",
+    "is",
+    "it",
+    "me",
+    "of",
+    "please",
+    "the",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "why",
+    "with",
+    "would",
+    "you",
+}
 
 
 async def prepare_chat_plan(
@@ -45,68 +78,108 @@ async def prepare_chat_plan(
     injection_detected: bool = False,
 ) -> ChatPlan:
     settings: Settings = request.app.state.settings
-    if injection_detected:
-        _record_smalltalk_gate(request, "not_run", reason="injection_refusal")
-        return _direct_plan(
-            "refusal",
-            _INJECTION_REFUSAL,
-            frozenset({"injection"}),
-        )
-    smalltalk = match_smalltalk(question)
-    if smalltalk is not None:
-        _record_smalltalk_gate(request, "matched", category=smalltalk)
-        _record_intent_route(
-            request,
-            IntentRoute((), None, {}, False, "smalltalk_gate", "not_run", None, 0),
-        )
-        return _direct_plan(
-            smalltalk,
-            choose_smalltalk_reply(smalltalk),
-            frozenset({smalltalk}),
-        )
-
-    _record_smalltalk_gate(request, "not_matched")
+    question = " ".join(question.split())
+    early_reply = _early_reply(request, question, injection_detected)
+    if early_reply is not None:
+        return early_reply
     intent_route = await classify_message(request, question)
     _record_intent_route(request, intent_route)
     intents = frozenset(intent_route.labels)
     if snapshot is None:
-        return _direct_plan("not_sure", _NOT_SURE, intents, degraded=True)
-
-    entity = _match_entity(question, snapshot)
-    fast = _fast_response(question, intents, entity, snapshot) if intent_route.fast_path else None
+        snapshot = await recover_active_snapshot(request)
+    if snapshot is None:
+        return direct_chat_plan(
+            "snapshot_unavailable",
+            _SNAPSHOT_UNAVAILABLE,
+            intents,
+            degraded=True,
+            contact_actions=_contact_actions(request),
+        )
+    fast = _fast_route(question, intents, intent_route, snapshot, _contact_actions(request))
     if fast is not None:
         return fast
+    return await _search_plan(request, question, intents, snapshot, settings)
 
+
+def _early_reply(
+    request: Request,
+    question: str,
+    injection_detected: bool,
+) -> ChatPlan | None:
+    if injection_detected:
+        _record_smalltalk_gate(request, "not_run", reason="injection_refusal")
+        return direct_chat_plan("refusal", _INJECTION_REFUSAL, frozenset({"injection"}))
+    smalltalk = match_smalltalk(question)
+    if smalltalk is None:
+        _record_smalltalk_gate(request, "not_matched")
+        return None
+    _record_smalltalk_gate(request, "matched", category=smalltalk)
+    _record_intent_route(
+        request,
+        IntentRoute((), None, {}, False, "smalltalk_gate", "not_run", None, 0),
+    )
+    return direct_chat_plan(
+        smalltalk,
+        choose_smalltalk_reply(smalltalk),
+        frozenset({smalltalk}),
+    )
+
+
+def _fast_route(
+    question: str,
+    intents: frozenset[str],
+    intent_route: IntentRoute,
+    snapshot: ContentSnapshot,
+    contact_actions: tuple[ContactAction, ...],
+) -> ChatPlan | None:
+    if not intent_route.fast_path:
+        return None
+    entity = match_entity(question, snapshot)
+    if "apply" in intents and entity is None:
+        category = match_category(question, snapshot)
+        if category is not None:
+            return category_response(category[0], category[1], intents)
+    return build_fast_response(question, intents, entity, snapshot, contact_actions)
+
+
+async def _search_plan(
+    request: Request,
+    question: str,
+    intents: frozenset[str],
+    snapshot: ContentSnapshot,
+    settings: Settings,
+) -> ChatPlan:
     vector = await _query_vector(request, question)
     search = InMemoryHybridSearch(snapshot)
-    hits, gate = search.retrieve(vector, question, limit=8)
+    hits, gate = search.retrieve(vector, question, limit=20)
     best_vector = _float_value(gate.get("best_vector"))
     best_bm25 = _float_value(gate.get("best_bm25"))
     bm25_min = settings.gate_bm25_min_degraded if vector is None else settings.gate_bm25_min
     if best_vector < settings.gate_vector_min and best_bm25 < bm25_min:
-        return _direct_plan(
+        return direct_chat_plan(
             "not_sure",
-            _NOT_SURE,
+            _SEARCH_FALLBACK.format(subject=_fallback_subject(question)),
             intents,
             degraded=vector is None,
             confidence={"vector": best_vector, "bm25": best_bm25},
+            contact_actions=_contact_actions(request),
         )
 
-    top_hits = tuple(hits[:5])
-    links = _links_for_hits(snapshot, top_hits)
-    if settings.fast_faq and top_hits and top_hits[0].doc_key.startswith("faq:"):
-        faq_answer = top_hits[0].text
-        return ChatPlan(
-            path="faq_direct",
-            intent=tuple(sorted(intents)),
-            answer=faq_answer,
-            prompt=None,
-            links=links,
-            hits=top_hits,
-            degraded=vector is None,
-            confidence={"vector": best_vector, "bm25": best_bm25},
-        )
+    direct_plan = _direct_faq_plan(
+        request,
+        hits,
+        intents,
+        snapshot,
+        settings,
+        vector_available=vector is not None,
+        best_vector=best_vector,
+        best_bm25=best_bm25,
+    )
+    if direct_plan is not None:
+        return direct_plan
 
+    top_hits = tuple(hits[:3])
+    links = links_for_hits(snapshot, top_hits)
     return ChatPlan(
         path="retrieval",
         intent=tuple(sorted(intents)),
@@ -116,166 +189,51 @@ async def prepare_chat_plan(
         hits=top_hits,
         degraded=vector is None,
         confidence={"vector": best_vector, "bm25": best_bm25},
+        contact_actions=_contact_actions(request),
     )
 
 
-def _fast_response(
-    question: str,
+def _direct_faq_plan(
+    request: Request,
+    hits: list[SearchHit],
     intents: frozenset[str],
-    entity: tuple[str, str] | None,
     snapshot: ContentSnapshot,
+    settings: Settings,
+    *,
+    vector_available: bool,
+    best_vector: float,
+    best_bm25: float,
 ) -> ChatPlan | None:
-    if "contact" in intents:
-        return _contact_plan(intents, snapshot)
-    if "apply" in intents and entity is not None:
-        link = _entity_link(snapshot, entity[0], "apply")
-        if link is not None:
-            return ChatPlan(
-                path="apply",
-                intent=tuple(sorted(intents)),
-                answer=f"You can apply for {entity[1]} here: [{link.label}]({link.url})",
-                prompt=None,
-                links=(link,),
-                hits=(),
-                degraded=False,
-                confidence={},
-            )
-    if entity is not None:
-        field = _field_for_intent(intents)
-        if field is not None:
-            chunk = _entity_chunk(snapshot, entity[0], field)
-            if chunk is not None:
-                value = chunk.metadata.get(field)
-                if isinstance(value, str) and value.strip():
-                    answer = f"{entity[1]} — {field.replace('_', ' ')}: {value.strip()}."
-                    if field == "tuition":
-                        answer += " This is as of the release date; please confirm with Admissions."
-                    return ChatPlan(
-                        path="field_lookup",
-                        intent=tuple(sorted(intents)),
-                        answer=answer,
-                        prompt=None,
-                        links=_links_for_hits(
-                            snapshot,
-                            (
-                                SearchHit(
-                                    chunk_key=chunk.chunk_key,
-                                    doc_key=chunk.doc_key,
-                                    score=1.0,
-                                    text=chunk.text,
-                                    vector_score=1.0,
-                                    bm25_score=0.0,
-                                ),
-                            ),
-                        ),
-                        hits=(),
-                        degraded=False,
-                        confidence={"entity": 1.0},
-                    )
-    return None
-
-
-def _match_entity(
-    question: str,
-    snapshot: ContentSnapshot,
-) -> tuple[str, str] | None:
-    normalized_question = " ".join(_TOKEN.findall(question.casefold()))
-    matches: list[tuple[int, str, str]] = []
-    seen: set[str] = set()
-    for chunk in snapshot.chunks:
-        entity = chunk.metadata.get("entity")
-        if not isinstance(entity, dict) or entity.get("type") != "course":
-            continue
-        key = entity.get("key")
-        names = entity.get("names")
-        if not isinstance(key, str) or not isinstance(names, list) or key in seen:
-            continue
-        seen.add(key)
-        title = chunk.metadata.get("title")
-        display_name = title if isinstance(title, str) else key.removeprefix("course:")
-        for name in names:
-            if not isinstance(name, str):
-                continue
-            normalized_name = " ".join(_TOKEN.findall(name.casefold()))
-            if len(normalized_name) >= 4 and normalized_name in normalized_question:
-                matches.append((len(normalized_name), key, display_name))
-    if not matches:
-        return None
-    longest = max(length for length, _, _ in matches)
-    best = {(key, name) for length, key, name in matches if length == longest}
-    return next(iter(best)) if len(best) == 1 else None
-
-
-def _field_for_intent(intents: frozenset[str]) -> str | None:
-    for intent, field in (
-        ("fee", "tuition"),
-        ("duration", "duration"),
-        ("requirements", "entry_requirements"),
-    ):
-        if intent in intents:
-            return field
-    return None
-
-
-def _entity_chunk(
-    snapshot: ContentSnapshot,
-    entity_key: str,
-    field: str,
-) -> SnapshotChunk | None:
-    for chunk in snapshot.chunks:
-        entity = chunk.metadata.get("entity")
-        if (
-            chunk.kind == "course_facts"
-            and isinstance(entity, dict)
-            and entity.get("key") == entity_key
-            and isinstance(chunk.metadata.get(field), str)
-        ):
-            return chunk
-    return None
-
-
-def _entity_link(
-    snapshot: ContentSnapshot,
-    entity_key: str,
-    action: str,
-) -> SnapshotLink | None:
-    suffix = entity_key.removeprefix("course:")
-    link_key = f"{action}:{suffix}"
-    return next((link for link in snapshot.links if link.link_key == link_key), None)
-
-
-def _contact_plan(
-    intents: frozenset[str],
-    snapshot: ContentSnapshot,
-) -> ChatPlan:
-    link = next((item for item in snapshot.links if item.link_key == "contact:admissions"), None)
-    if link is None:
-        return _direct_plan("contact", "Please contact ZIT Admissions for assistance.", intents)
-    return ChatPlan(
-        path="contact",
-        intent=tuple(sorted(intents)),
-        answer=f"Please contact ZIT Admissions here: [{link.label}]({link.url})",
-        prompt=None,
-        links=(link,),
-        hits=(),
-        degraded=False,
-        confidence={},
+    candidate = select_direct_faq(
+        hits,
+        tuple(sorted(intents)),
+        settings,
+        embeddings_available=vector_available,
     )
-
-
-def _links_for_hits(
-    snapshot: ContentSnapshot,
-    hits: tuple[SearchHit, ...],
-) -> tuple[SnapshotLink, ...]:
-    keys: set[str] = set()
-    for hit in hits:
-        chunk = next((item for item in snapshot.chunks if item.chunk_key == hit.chunk_key), None)
-        if chunk is None:
-            continue
-        values = chunk.metadata.get("link_keys")
-        if isinstance(values, list):
-            keys.update(value for value in values if isinstance(value, str))
-    return tuple(link for link in snapshot.links if link.link_key in keys)
+    if candidate is None:
+        return None
+    answer = faq_answer(candidate)
+    if answer is None:
+        return None
+    links = links_for_hits(snapshot, (candidate,))
+    contact_actions = (
+        _contact_actions(request)
+        if mentions_contact(answer) or any(link.kind == "contact" for link in links)
+        else ()
+    )
+    if not answer_is_grounded(answer, (candidate,), links, contact_actions):
+        return None
+    return ChatPlan(
+        path="faq_direct",
+        intent=tuple(sorted(intents)),
+        answer=answer,
+        prompt=None,
+        links=links,
+        hits=(candidate,),
+        degraded=not vector_available,
+        confidence={"vector": best_vector, "bm25": best_bm25},
+        contact_actions=contact_actions,
+    )
 
 
 async def _query_vector(request: Request, question: str) -> tuple[float, ...] | None:
@@ -315,24 +273,14 @@ async def _query_vector(request: Request, question: str) -> tuple[float, ...] | 
     return vector
 
 
-def _direct_plan(
-    path: str,
-    answer: str,
-    intents: frozenset[str],
-    *,
-    degraded: bool = False,
-    confidence: dict[str, float] | None = None,
-) -> ChatPlan:
-    return ChatPlan(
-        path=path,
-        intent=tuple(sorted(intents)),
-        answer=answer,
-        prompt=None,
-        links=(),
-        hits=(),
-        degraded=degraded,
-        confidence=confidence or {},
-    )
+def _contact_actions(request: Request) -> tuple[ContactAction, ...]:
+    actions = getattr(request.app.state, "contact_actions", ())
+    return tuple(actions) if isinstance(actions, tuple) else ()
+
+
+def _fallback_subject(question: str) -> str:
+    words = [word for word in _TOKEN.findall(question.casefold()) if word not in _SUBJECT_STOPWORDS]
+    return " ".join(words[:6]) or "that question"
 
 
 def _float_value(value: object) -> float:

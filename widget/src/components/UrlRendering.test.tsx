@@ -57,6 +57,7 @@ describe("URL rendering without backend calls", () => {
       links: {
         admissions: { label: "Contact admissions", url: "https://www.example.com/admissions" },
       },
+      contact: [],
       degraded: false,
     };
     const buttons = renderToStaticMarkup(<LinkButtons meta={meta} />);
@@ -69,5 +70,33 @@ describe("URL rendering without backend calls", () => {
     expect(unsafe).not.toContain("javascript:");
     expect(unsafe).not.toContain('href="');
     expect(unsafe).not.toContain('class="markdown-link"');
+  });
+
+  it("renders official email, call, and WhatsApp actions with safe URL behavior", () => {
+    const meta: ChatMeta = {
+      request_id: "00000000-0000-0000-0000-000000000001",
+      release: null,
+      path: "not_sure",
+      intent: [],
+      links: {},
+      contact: [
+        { kind: "email", label: "Email ZIT", url: "mailto:info@zibeh.ng" },
+        { kind: "phone", label: "Call ZIT", url: "tel:+2348147829544" },
+        {
+          kind: "whatsapp",
+          label: "WhatsApp Mr. Ernest",
+          url: "https://wa.me/2349069320482",
+        },
+      ],
+      degraded: true,
+    };
+    const html = renderToStaticMarkup(<LinkButtons meta={meta} />);
+
+    expect(html).toContain('href="mailto:info@zibeh.ng"');
+    expect(html).toContain('href="tel:+2348147829544"');
+    expect(html).toContain('href="https://wa.me/2349069320482"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html.match(/target="_blank"/g)).toHaveLength(1);
   });
 });

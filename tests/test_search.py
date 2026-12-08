@@ -85,6 +85,40 @@ def test_bm25_gate_uses_normalized_query_coverage() -> None:
     assert unrelated["best_bm25"] < 0.3
 
 
+def test_faq_bm25_matches_question_variants_not_the_answer() -> None:
+    faq = SnapshotChunk(
+        id="zzdrill-faq",
+        chunk_key="zzdrill-faq-question",
+        doc_key="faq:zzdrill-question",
+        kind="faq",
+        text="Q: How do I enroll? A: Enrollment is completed online.",
+        embed_text="How do I enroll?\nWhat is the registration process?",
+        token_count=12,
+        metadata={
+            "faq": {
+                "question": "How do I enroll?",
+                "variants": ["What is the registration process?"],
+            }
+        },
+        embedding=(0.0,) * 768,
+    )
+    current = snapshot()
+    search = InMemoryHybridSearch(
+        ContentSnapshot(
+            release_id=current.release_id,
+            chunks=(faq,),
+            links=current.links,
+            loaded_at=current.loaded_at,
+        )
+    )
+
+    variant_hits, _ = search.retrieve(None, "What is the registration process?")
+    answer_hits, _ = search.retrieve(None, "online enrollment")
+
+    assert variant_hits[0].chunk_key == "zzdrill-faq-question"
+    assert answer_hits == []
+
+
 def test_smalltalk_gate_matches_a_whole_greeting_only() -> None:
     assert match_smalltalk("Helllo!!! 👋") == "greeting"
     assert match_smalltalk("Hello, how can I apply for Physics?") is None

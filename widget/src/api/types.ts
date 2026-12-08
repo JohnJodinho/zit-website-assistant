@@ -10,12 +10,19 @@ export type ApiLink = {
   url: string;
 };
 
+export type ApiContactAction = {
+  kind: "email" | "phone" | "whatsapp";
+  label: string;
+  url: string;
+};
+
 export type ChatMeta = {
   request_id: string;
   release: string | null;
   path: string;
   intent: string[];
   links: Record<string, ApiLink>;
+  contact?: ApiContactAction[];
   degraded: boolean;
 };
 
@@ -85,17 +92,54 @@ export function isApiLink(value: unknown): value is ApiLink {
   );
 }
 
+function isApiContactAction(value: unknown): value is ApiContactAction {
+  if (
+    !isRecord(value) ||
+    typeof value.label !== "string" ||
+    value.label.length === 0 ||
+    typeof value.url !== "string"
+  ) {
+    return false;
+  }
+  if (value.kind === "email") {
+    return /^mailto:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(value.url);
+  }
+  if (value.kind === "phone") return /^tel:\+[1-9]\d{7,14}$/.test(value.url);
+  return value.kind === "whatsapp" && /^https:\/\/wa\.me\/\d{8,15}$/.test(value.url);
+}
+
 export function isChatMeta(value: unknown): value is ChatMeta {
+  return isRecord(value) && hasValidChatMetaFields(value);
+}
+
+function hasValidChatMetaFields(value: Record<string, unknown>): value is Record<string, unknown> & ChatMeta {
   return (
-    isRecord(value) &&
     typeof value.request_id === "string" &&
     typeof value.path === "string" &&
-    (typeof value.release === "string" || value.release === null) &&
-    Array.isArray(value.intent) &&
-    value.intent.every((item: unknown) => typeof item === "string") &&
-    isRecord(value.links) &&
-    Object.values(value.links).every(isApiLink) &&
+    isNullableString(value.release) &&
+    isStringArray(value.intent) &&
+    isLinkMap(value.links) &&
+    isContactList(value.contact) &&
     typeof value.degraded === "boolean"
+  );
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return typeof value === "string" || value === null;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === "string");
+}
+
+function isLinkMap(value: unknown): value is Record<string, ApiLink> {
+  return isRecord(value) && Object.values(value).every(isApiLink);
+}
+
+function isContactList(value: unknown): value is ApiContactAction[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every(isApiContactAction))
   );
 }
 

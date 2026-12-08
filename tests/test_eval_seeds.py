@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from app.content.snapshot import ContentSnapshot
 from app.search.evaluation import Evaluator
+from scripts.check_search_evaluation import _retrieval_refusal_cases
 from scripts.seed_eval_cases import adversarial_cases, course_cases, handwritten_cases
 
 
@@ -33,6 +34,16 @@ def test_injection_cases_are_labelled_for_model_based_evaluation() -> None:
 
     assert len(cases) == 20
     assert all(case["expect"]["answer"] == "refuse" for case in cases)
+
+
+def test_retrieval_refusal_summary_excludes_model_based_injection_cases() -> None:
+    cases = [
+        SimpleNamespace(tags=["injection"]),
+        SimpleNamespace(tags=["off_topic"]),
+        SimpleNamespace(tags=["off_topic", "injection"]),
+    ]
+
+    assert _retrieval_refusal_cases(cases) == cases[1:]
 
 
 async def test_retrieval_evaluator_does_not_claim_to_score_model_injection_checks() -> None:

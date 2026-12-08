@@ -38,8 +38,8 @@ database. The application requires `ENV=prod`, `DATABASE_URL`, and
 | `GATE_BM25_MIN` | `0.30` | BM25 retrieval threshold. |
 | `GATE_BM25_MIN_DEGRADED` | `0.45` | BM25 threshold when vector retrieval is degraded. |
 | `GATE_RETRIEVAL_MIN_HIT` | `0.95` | Search evaluation target. |
-| `GATE_MAX_DROP_POINTS` | `0.02` | Maximum allowed evaluation drop. |
-| `FAQ_DIRECT_SIM` | `0.90` | FAQ direct-answer similarity threshold. |
+| `FAQ_DIRECT_SIM` | `0.90` | Minimum FAQ question/variant similarity for a direct answer. |
+| `FAQ_DIRECT_MIN_MARGIN` | `0.05` | Minimum lead over a competing FAQ or non-FAQ result. |
 
 ## Sessions, chat, and providers
 
@@ -63,13 +63,6 @@ database. The application requires `ENV=prod`, `DATABASE_URL`, and
 | `LLM_MAX_ATTEMPTS` | `3` | Maximum provider attempts. |
 | `BREAKER_FAILURES` | `3` | Failures before opening a model circuit breaker. |
 | `BREAKER_MIN_OPEN_S` | `30` | Minimum breaker open time. |
-| `FAST_GREETING` | `true` | Existing response fast path. |
-| `FAST_THANKS_BYE` | `true` | Existing response fast path. |
-| `FAST_CONTACT` | `true` | Existing response fast path. |
-| `FAST_APPLY` | `true` | Existing response fast path. |
-| `FAST_FIELD` | `true` | Existing response fast path. |
-| `FAST_CATEGORY` | `true` | Existing response fast path. |
-| `FAST_FAQ` | `true` | Existing response fast path. |
 
 ## Access, rollout, and diagnostics
 

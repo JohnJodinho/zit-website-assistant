@@ -12,11 +12,9 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.chat.models import eligible_models
-from app.chat.retrieval import (
-    ChatPlan,
-    _match_entity,
-    prepare_chat_plan,
-)
+from app.chat.plan import ChatPlan
+from app.chat.response_plans import match_entity
+from app.chat.retrieval import prepare_chat_plan
 from app.config import Settings
 from app.content.snapshot import ContentSnapshot, load_active_snapshot
 from app.db.session import create_database_engine
@@ -110,7 +108,7 @@ async def explain_one(
     message: str,
 ) -> Result:
     smalltalk = match_smalltalk(message)
-    entity = _match_entity(message, snapshot) if snapshot is not None else None
+    entity = match_entity(message, snapshot) if snapshot is not None else None
     plan = await prepare_chat_plan(request, message, snapshot)
     search_ran = "vector" in plan.confidence or "bm25" in plan.confidence
 
@@ -201,7 +199,8 @@ async def explain_one(
             "bm25_threshold": bm25_threshold if search_ran else None,
             "gate_passed": gate_passed,
             "top_results": hits,
-            "faq_direct_enabled": settings.fast_faq,
+            "faq_direct_sim": settings.faq_direct_sim,
+            "faq_direct_min_margin": settings.faq_direct_min_margin,
             "faq_direct_selected": plan.path == "faq_direct",
         },
         "path": plan.path,

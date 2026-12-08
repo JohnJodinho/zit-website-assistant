@@ -82,6 +82,7 @@ Events:
 | `delta` | `{"t":"answer text"}` | Text to append to the current answer. One or more events may arrive. |
 | `error` | `{"code":"partial_generation_failed"}` | The answer is incomplete. Output-limit truncation uses `generation_truncated`; validation can also emit `{"code":"answer_validation_failed"}`. |
 | `done` | `{"finish":"stop","actions":[],"degraded":false}` | Normal stream end. `degraded` is true for fallback or error cases. |
+`meta.contact` is an array of official `{kind,label,url}` actions. Email uses `mailto:`, calls use `tel:`, and WhatsApp uses `https://wa.me/`.
 
 
 Intent routing occurs after input rewriting and the injection check. Complete

@@ -13,7 +13,7 @@ from fastapi import Request
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.chat.answer import answer_is_grounded
+from app.chat.answer import answer_is_grounded, strip_unapproved_links
 from app.chat.cache import AnswerCache
 from app.chat.generation import AttemptFailure, Generation, begin_generation
 from app.chat.llm_telemetry import llm_call as _llm_call
@@ -68,6 +68,7 @@ async def stream_chat(
         async for _ in _wait_with_pings(request, plan_task):
             yield "ping", {}
         plan = plan_task.result()
+        snapshot = request.app.state.active_snapshot or snapshot
         turn_record = getattr(getattr(request, "state", None), "turn_record", None)
         if isinstance(turn_record, TurnRecord):
             turn_record.record_plan(plan, snapshot is not None)
@@ -155,7 +156,17 @@ async def stream_chat(
             text_buffer += part
             text_buffer, sent = _emit_complete_sentences(text_buffer)
             for sentence in sent:
-                if not answer_is_grounded(sentence, plan.hits, plan.links):
+                sentence = strip_unapproved_links(
+                    sentence,
+                    plan.links,
+                    plan.contact_actions,
+                )
+                if not answer_is_grounded(
+                    sentence,
+                    plan.hits,
+                    plan.links,
+                    plan.contact_actions,
+                ):
                     invalid_answer = True
                     break
                 emitted = True
@@ -180,8 +191,17 @@ async def stream_chat(
                 yield "delta", {"t": _CAPACITY_ANSWER}
                 yield "done", {"finish": "stop", "actions": [], "degraded": True}
         else:
-            tail = text_buffer.strip()
-            if tail and answer_is_grounded(tail, plan.hits, plan.links):
+            tail = strip_unapproved_links(
+                text_buffer.strip(),
+                plan.links,
+                plan.contact_actions,
+            )
+            if tail and answer_is_grounded(
+                tail,
+                plan.hits,
+                plan.links,
+                plan.contact_actions,
+            ):
                 emitted = True
                 full_answer += tail
                 yield "delta", {"t": tail}
@@ -336,6 +356,10 @@ def _meta(
         "path": path or plan.path,
         "intent": list(plan.intent),
         "links": {link.link_key: {"label": link.label, "url": link.url} for link in plan.links},
+        "contact": [
+            {"kind": action.kind, "label": action.label, "url": action.url}
+            for action in plan.contact_actions
+        ],
         "degraded": plan.degraded,
     }
 

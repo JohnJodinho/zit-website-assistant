@@ -137,6 +137,7 @@ async function sendChat(
       admissions: { label: "Apply now", url: "https://example.invalid/admissions" },
       courses: { label: "View courses", url: "https://example.invalid/courses" },
     },
+    contact: [],
     degraded: state === "busy-fallback",
   }));
   const answer = getAnswer(message, state);

@@ -33,6 +33,7 @@ from app.chat.cache import AnswerCache
 from app.chat.limits import SlidingWindowLimiter
 from app.chat.quota import QuotaManager, QuotaRecord
 from app.config import Settings, get_settings
+from app.contacts import load_contact_actions
 from app.content.snapshot import load_active_snapshot
 from app.db.models import IngestionRun, LLMCall
 from app.db.session import create_database_engine, create_session_factory
@@ -167,6 +168,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.query_embedding_cache = {}
     application.state.active_snapshot = None
     application.state.snapshot_error = None
+    application.state.snapshot_retry_after = 0.0
+    application.state.snapshot_recovery_lock = asyncio.Lock()
+    application.state.contact_actions = load_contact_actions()
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(app_settings.allowed_widget_origins),

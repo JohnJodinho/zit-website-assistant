@@ -1,0 +1,20 @@
+[
+    {
+        "person": "ZIT",
+        "name": "ZIT Contact",
+        "email": "info@zibeh.ng",
+        "phone": "+2348147829544",
+        "is_whatsapp": false,
+        "prefilled_whatsapp": null,
+        "primary": true
+    },
+    {
+        "person": "COO (Chief Operating Officer)",
+        "name": "Ernest Obagboye",
+        "email": "ernestobagboye@zibeh.ng",
+        "phone": "+2349069320482",
+        "is_whatsapp": true,
+        "prefilled_whatsapp": null,
+        "primary": true
+    }
+]

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readSse } from "./sse";
-import type { SseEvent } from "./types";
+import { isChatMeta, type SseEvent } from "./types";
 
 function responseFromChunks(chunks: string[]): Response {
   const encoder = new TextEncoder();
@@ -19,10 +19,30 @@ const meta = {
   path: "content",
   intent: ["courses"],
   links: {},
+  contact: [],
   degraded: false,
 };
 
 describe("readSse", () => {
+  it("accepts official contact URLs and rejects unsafe contact URLs", () => {
+    expect(isChatMeta({
+      ...meta,
+      contact: [
+        { kind: "email", label: "Email ZIT", url: "mailto:info@zibeh.ng" },
+        { kind: "phone", label: "Call ZIT", url: "tel:+2348147829544" },
+        {
+          kind: "whatsapp",
+          label: "WhatsApp Mr. Ernest",
+          url: "https://wa.me/2349069320482",
+        },
+      ],
+    })).toBe(true);
+    expect(isChatMeta({
+      ...meta,
+      contact: [{ kind: "whatsapp", label: "Unsafe", url: "javascript:alert(1)" }],
+    })).toBe(false);
+  });
+
   it("parses events split at arbitrary UTF-8 and CRLF boundaries", async () => {
     const text = [
       `event: meta\r\ndata: ${JSON.stringify(meta)}\r\n\r\n`,

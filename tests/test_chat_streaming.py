@@ -149,7 +149,7 @@ async def test_output_limit_is_reported_as_incomplete_and_saved_to_trace(
             assert model == "test-model"
             assert prompt == "a test prompt"
             assert max_output_tokens == MAX_OUTPUT_TOKENS
-            yield "The first sentence is complete. ", None
+            yield "[Apply](https://evil.example). The first sentence is complete. ", None
             yield (
                 "",
                 ProviderUpdate(
@@ -211,6 +211,11 @@ async def test_output_limit_is_reported_as_incomplete_and_saved_to_trace(
 
     assert ("error", {"code": "generation_truncated"}) in events
     assert ("done", {"finish": "stop", "actions": [], "degraded": True}) in events
+    streamed_text = "".join(
+        str(data["t"]) for event, data in events if event == "delta" and "t" in data
+    )
+    assert streamed_text.startswith("Apply. The first sentence is complete.")
+    assert "evil.example" not in streamed_text
     assert len(records) == 1
     assert records[0].status == "partial"
     assert records[0].error_class == "output_token_limit"

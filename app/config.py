@@ -59,8 +59,8 @@ class Settings(BaseSettings):
     gate_bm25_min: float = 0.30
     gate_bm25_min_degraded: float = 0.45
     gate_retrieval_min_hit: float = 0.95
-    gate_max_drop_points: float = 0.02
     faq_direct_sim: float = 0.90
+    faq_direct_min_margin: float = 0.05
     session_pepper: SecretStr | None = None
     admin_bootstrap_key_hash: SecretStr | None = None
     admin_docs_username: SecretStr | None = None
@@ -95,7 +95,6 @@ class Settings(BaseSettings):
     rollout_percent: int = 0
     kill_switch: bool = False
     maintenance_message: str = "ZIT assistant is temporarily unavailable."
-    fast_faq: bool = True
 
     @model_validator(mode="after")
     def validate_settings(self) -> Settings:
@@ -104,6 +103,7 @@ class Settings(BaseSettings):
         self._validate_admin_docs_settings()
         self._validate_embedding_settings()
         self._validate_cohere_settings()
+        self._validate_faq_settings()
         self._validate_origins()
         self._validate_ip_allowlist()
         return self
@@ -213,6 +213,10 @@ class Settings(BaseSettings):
             raise ValueError("COHERE_INTENT_THRESHOLDS must include every fast-path intent")
         if any(not 0 <= value <= 1 for value in self.cohere_intent_thresholds.values()):
             raise ValueError("COHERE_INTENT_THRESHOLDS values must be between 0 and 1")
+
+    def _validate_faq_settings(self) -> None:
+        if not 0 <= self.faq_direct_sim <= 1 or not 0 <= self.faq_direct_min_margin <= 1:
+            raise ValueError("FAQ direct thresholds must be between 0 and 1")
 
     @property
     def allowed_widget_origins(self) -> tuple[str, ...]:

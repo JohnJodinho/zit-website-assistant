@@ -213,7 +213,7 @@ async def test_greeting_plus_question_is_sent_to_the_intent_classifier(
     plan = await prepare_chat_plan(request, "Hello, how can I apply for Physics?", None)
 
     assert classified == ["Hello, how can I apply for Physics?"]
-    assert plan.path == "not_sure"
+    assert plan.path == "snapshot_unavailable"
 
 
 async def test_cohere_provider_error_is_a_search_fallback(

@@ -31,7 +31,7 @@ The audit showed the user-facing pipeline drifted from the original plan and bec
 - **D9. Session and history in the browser:** the widget shows a countdown and a short helpful message about 2 minutes before the session expires. When the countdown ends, a NEW session is created and the chat is cleared, exactly like New chat. A new session is never created silently in the middle of an ongoing chat. Recent messages are kept in `localStorage` under a key that includes the session ID, bounded in count and length, restored when the widget reopens in the same session, and wiped when the session expires, rotates, or the user clicks New chat.
 - **D10. Every turn is stored in Postgres** as one record tied to `trace_id` and `session_id`: raw (or client-warned) message, rewritten message, final answer text with completion status (complete, truncated, degraded, interrupted), path, detected intents and scores, search degraded flag, gate scores, retrieved chunk and document keys with ranks and scores, approved links used, provider, model, token counts, latency, and feedback (rating and optional comment). The pipeline builds the record in memory as it goes and writes it in a `finally` block using a fresh database session that cannot be cancelled by a client disconnect, so an abandoned stream still saves. `POST /feedback` updates the same record.
 - **D11. Every request is traced from the first moment,** including ones that fail before the route handler runs (CORS rejection, 401, 403, 404, 422, 500).
-- **D12. Contact details travel with every response that mentions contacting ZIT.** The not-sure reply, the capacity fallback, the no-snapshot reply, and every fast path that points to admissions send the contact details alongside the text so the widget can render them. Email links use `mailto:`. All phone contacts are WhatsApp and use a WhatsApp redirect link.
+- **D12. Contact details travel with every response that mentions contacting ZIT.** The not-sure reply, the capacity fallback, the no-snapshot reply, and every fast path that points to admissions send the contact details alongside the text so the widget can render them. Email links use `mailto:`. Contact actions follow the supplied contact record: ZIT's phone number is a normal call link, while Mr. Ernest's phone number opens WhatsApp through a WhatsApp redirect link.
 - **D13. No bare "not available in my knowledge base" replies.** When a thoughtful question has no good match, send a soft reply that names the main subject of the question and invites the visitor to ask ZIT through the contact links.
 - **D14. Snapshot availability:** if the content snapshot is missing, try a guarded on-demand load from Postgres (a lock so parallel requests do not stampede, and a short cooldown after a failed load). Only if that fails, send the availability reply with contact details.
 - **D15. Approved links only.** Links in any answer must come from the retrieved chunks or approved records (plus official ZIT contacts). Anything else is stripped.
@@ -213,11 +213,11 @@ Update the Status table (section 8) at the end of Step 6 and again after approva
 5. Snapshot recovery numbers: lock wait and failure cooldown (recommend 10 seconds cooldown).
 6. How should an "apply for a category" question be answered, for example "apply for multimedia"? (Recommend: show the courses in that category and ask which one.)
 
-**Build:** guarded on-demand snapshot load with lock and cooldown (D14); query preparation (trim and collapse whitespace only); embedding and BM25-only degraded mode kept; relevance gate kept with its settings; soft fallback (D13); direct FAQ per D17 and John's answers, with FAQs embedded and matched on question plus variants, and FAQ chunks labelled in the prompt as official answers; approved links enforcement (D15); a `contact` block added to the response metadata (update `API_CONTRACT.md`) and rendered in the widget as mailto and WhatsApp buttons; category-aware apply handling; removal of dead search settings.
+**Build:** guarded on-demand snapshot load with an in-process lock, 10-second wait and 10-second failure cooldown (D14); query preparation (trim and collapse whitespace only); embedding and BM25-only degraded mode kept; relevance gate kept with its settings; soft fallback (D13); direct FAQ per D17 and John's answers, with FAQs embedded and matched on question plus variants, and FAQ chunks labelled in the prompt as official answers; approved links enforcement (D15); a `contact` block added to the response metadata (update `API_CONTRACT.md`) and rendered in the widget as email, phone-call and WhatsApp buttons; category-aware apply handling; send no more than the top three final source documents to the answer model; removal of dead search settings.
 
-**Tests (minimum):** the existing 215 search cases still pass; gate boundary tests; degraded mode tests; concurrency test for snapshot recovery (many parallel requests, one load, cooldown honored); contact block shape tests for every response type that mentions contacting ZIT; link tests (WhatsApp redirect format, mailto) ; approved-links tests (an unapproved URL is stripped); FAQ rule tests (synthetic FAQs, marked `zzdrill-`): direct FAQ strong and alone is sent verbatim; FAQ plus non-FAQ result with a close margin goes to the model; two close FAQs go to the model and never both verbatim; non-direct FAQ never verbatim; FAQ topic inside a multi-intent message goes to search; boundary values of `FAQ_DIRECT_SIM` and the margin; a tuning script that reruns on John's real FAQs later; widget tests rendering the contact block; `npm run verify`.
+**Tests (minimum):** the existing 215 search cases still pass; gate boundary tests; degraded mode tests; concurrency test for snapshot recovery (many parallel requests, one load, cooldown honored); contact block shape tests for every response type that mentions contacting ZIT; link tests (WhatsApp redirect format, mailto, and phone-call URL); approved-links tests (an unapproved URL is stripped); FAQ rule tests (large, carefully curated synthetic set, marked `zzdrill-`): direct FAQ strong and alone is sent verbatim; FAQ plus non-FAQ result with a close margin goes to the model; two close FAQs go to the model and never both verbatim; non-direct FAQ never verbatim; FAQ topic inside a multi-intent message goes to search; boundary values of `FAQ_DIRECT_SIM` and the margin; no more than three final source documents reach the answer model; a tuning script that reruns on John's real FAQs later; widget tests rendering the contact block; `npm run verify`.
 
-**Exit checklist:** every fallback and fast path that mentions ZIT carries contacts; recovery proven under load; FAQ rule implemented as confirmed; search regression passes; turn records show gate scores and chunks; tests green; report written.
+**Exit checklist:** every fallback and fast path that mentions ZIT carries contacts; recovery proven under load; FAQ rule implemented as confirmed; no more than three final source documents reach the answer model; search regression passes; turn records show gate scores and chunks; tests green; report written.
 
 ---
 
@@ -323,6 +323,13 @@ P4 Q6: Compatible rerank API shape -> Keep the Cohere v2 rerank request and resp
 P4 Q7: Monthly usage counter persistence -> Use a shared persistent counter that coordinates processes and survives restarts (2026-11-30)
 P4 Evaluation: Held-out Cohere routing -> Select threshold plus margin plus other labels: each candidate had 1 wrong fast path, so prefer the cautious gate; selected method has 3 correct fast paths and 5 missed on 25 held-out cases; top-label accuracy was 92%. Thresholds: contact 0.24206406, apply 0.07748929, fee 0.098220356, duration 0.025803376, requirements 0.085634165; minimum margin 0.017374639 (2026-11-30)
 P4 Approval -> Approved; proceed to Phase 5 (2026-12-02)
+P5 Q1: Contact button targets -> Use the two records in `docs/contacts/contacts.json`: `info@zibeh.ng` for email, the ZIT phone number for calls, and Mr. Ernest's number for WhatsApp; no departments, hours or prefilled message (2026-12-02)
+P5 Q2: Fallback reply wording -> Approve proposed search, snapshot-unavailable and capacity wording (2026-12-02)
+P5 Q3: Search scope and model context -> Keep the simpler hybrid search; send at most the top three final source documents to the answer model to reduce tokens (2026-12-02)
+P5 Q4: Direct FAQ rules -> Require `direct`; start `FAQ_DIRECT_SIM` at 0.90 and validate/tune on a large carefully curated synthetic set; require a measured margin; send close FAQs to the model as official sources; include approved FAQ links and relevant contacts with direct answers (2026-12-02)
+P5 Q5: Snapshot recovery coordination -> In-process `asyncio.Lock`; wait up to 10 seconds; use a 10-second cooldown after failure (2026-12-02)
+P5 Q6: Category application behavior -> List matching courses in the category and ask which specific course the visitor wants (2026-12-02)
+P5 D12 clarification: Contact link actions -> Amend the prior phone-link rule: ZIT's phone is a call link; Mr. Ernest's phone is a WhatsApp link (2026-12-02)
 
 ---
 
@@ -334,10 +341,10 @@ P4 Approval -> Approved; proceed to Phase 5 (2026-12-02)
 | 2     | Input safety and sessions in the widget | Approved |
 | 3     | Conversation memory and the rewriter    | Approved |
 | 4     | The two gates and intent classification | Approved |
-| 5     | Search, fallbacks and contact details   | Questions asked |
+| 5     | Search, fallbacks and contact details   | Report ready (waiting for John) |
 | 6     | Answer generation and streaming         | Not started |
 | 7     | Widget experience fixes                 | Not started |
 | 8     | Release readiness                       | Not started |
 
 States: Not started, Questions asked, Building, Testing, Report ready (waiting for John), Approved.
-**Current phase:** 5 (questions asked; waiting for John's answers).
+**Current phase:** 5 (report ready; waiting for John's approval).

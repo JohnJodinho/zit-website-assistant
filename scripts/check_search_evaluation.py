@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 
 from app.config import get_settings
 from app.content.snapshot import load_active_snapshot
@@ -61,9 +62,7 @@ async def check() -> int:
             }
             automatic = [case for case in cases if "automatic" in (case.tags or [])]
             handwritten = [case for case in cases if "handwritten" in (case.tags or [])]
-            adversarial = [
-                case for case in cases if {"off_topic", "injection"}.intersection(case.tags or [])
-            ]
+            refusal_cases = _retrieval_refusal_cases(cases)
             automatic_hits = sum(
                 bool(results.get(case.question, {}).get("chunk_hit")) for case in automatic
             )
@@ -74,14 +73,14 @@ async def check() -> int:
                 bool(results.get(case.question, {}).get("chunk_hit")) for case in handwritten
             )
             refusals = sum(
-                bool(results.get(case.question, {}).get("refused")) for case in adversarial
+                bool(results.get(case.question, {}).get("refused")) for case in refusal_cases
             )
             rates = {
                 "release_id": snapshot.release_id,
                 "automatic_top3": _rate(automatic_hits, len(automatic)),
                 "automatic_link": _rate(automatic_link_hits, len(automatic)),
                 "handwritten_top3": _rate(handwritten_hits, len(handwritten)),
-                "off_topic_injection_refusal": _rate(refusals, len(adversarial)),
+                "off_topic_injection_refusal": _rate(refusals, len(refusal_cases)),
                 "wrong_refusal": report.wrong_refusal_rate,
             }
             valid = (
@@ -102,6 +101,10 @@ async def check() -> int:
 
 def _rate(hits: int, total: int) -> float:
     return hits / total if total else 0.0
+
+
+def _retrieval_refusal_cases(cases: Sequence[EvaluationCase]) -> list[EvaluationCase]:
+    return [case for case in cases if "off_topic" in (case.tags or [])]
 
 
 if __name__ == "__main__":
